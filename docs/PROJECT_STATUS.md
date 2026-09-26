@@ -5,7 +5,7 @@ Bootstrap date: 2026-09-26. Samsung PRISM Theme 3: teachable voice automation fo
 Implemented: single app module, session controls and metrics UI, canonical bounded
 accessibility snapshot engine with service integration, domain contracts, strict AI
 JSON parsing, AiProvider interface, non-networking Gemini stub, memory-only teaching
-recorder with safe developer summaries, and JVM tests.
+recorder with safe developer summaries, memory-only event diagnostics, and JVM tests.
 
 Not implemented: persistence, synthesis, intent matching,
 replay, safety enforcement, speech, real AI calls, local model, cross-app automation.
@@ -131,9 +131,45 @@ are unchanged; text/description/sibling content and signature labels are omitted
 emitted traces. SET_TEXT retains only [REDACTED]. No AI, replay, storage, voice or
 network feature was added. T1's command/confirmation/save experience is still absent.
 
-Teaching validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+Prior teaching validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
 passed. All 113 JVM tests pass: 43 teaching, 18 contract, 43 snapshot and 9 capture-
 coalescer tests, with 0 failures/errors/skips. Android lint reports no issues found.
 Results: app/build/test-results/testDebugUnitTest/TEST-*.xml and
 app/build/reports/lint-results-debug.txt. No recorder instrumentation/device tests were
 run by the agent. F6 remains NOT TESTED; use the developer protocol in README.md.
+
+## Teaching event diagnostics (2026-09-27)
+
+The project owner reports physical teaching trials on `com.application.zomato` and
+`com.android.chrome`: scrolling produced SCROLL_UNKNOWN, while obvious taps and
+ordinary text entry were absent from the trace. Whether those notifications were
+not delivered or rejected by recorder gates remains unresolved. No device/app
+versions, repetitions or diagnostic counter readings were provided. F6 is not
+passed; its prescribed validation remains outstanding. T1–T14 remain NOT TESTED.
+
+Added fixed, saturating Long counters for received click/text/scroll/focus/selection/
+window-state/window-content events. Each action type has an independent pipeline:
+target/foreign, source presence/package match/skipped inspection/read failure,
+current-before availability, resolution, accepted, duplicate/coalesced and omitted,
+with first-rejecting-gate counters. Unreached gates remain zero. Source-missing means
+an inspected null source, not a privacy skip or a failed getter. ACCEPTED counts new
+actions; duplicate/coalesced events form a separate outcome, not another omission.
+Context counts distinguish target, own and other/unknown packages. CONTEXT_LOSSES
+counts episodes of published unavailable/incomplete/mismatched canonical evidence;
+repeated failures count once until a complete target snapshot rearms the counter.
+
+The service now subscribes to VIEW_FOCUSED and VIEW_SELECTED for diagnostics only;
+they create no actions and do not schedule target snapshots. Foreign events still
+invalidate package context without reading foreign source contents or trees.
+The existing resolver, recording gates, SCROLL_UNKNOWN and snapshot schedule for
+previously supported event types are unchanged. The developer summary exposes only
+fixed labels and counts for these diagnostics, never event/source text or package
+names. No event history is kept. New teaching Start resets counters, Stop preserves
+a frozen inspectable view, and process death loses all diagnostics.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+passed. All **134 JVM tests** passed (64 teaching including 21 new diagnostics tests,
+18 contract, 43 snapshot, 9 coalescer); zero failures/errors/skips. Debug APK assembled;
+Android lint reports no issues found. No new device testing was performed by the
+agent. Next: repeat target-app tap/text/scroll trials and compare raw delivery with
+per-type omission gates before considering any policy or fallback changes.

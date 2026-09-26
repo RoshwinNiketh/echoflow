@@ -23,6 +23,7 @@ data class RecordingEvent(
     val notificationTimeMs: Long,
     val source: RecordingSource?,
     val sensitive: Boolean = false,
+    val sourceInspection: SourceInspection? = null,
 )
 
 sealed class TargetResolution {
@@ -85,4 +86,5 @@ data class RecordingView(
     val trace: RecordedTrace?,
     val pendingActionCount: Int,
     val lastDiagnostic: RecordingDiagnostic?,
+    val eventDiagnostics: TeachingDiagnostics,
 )

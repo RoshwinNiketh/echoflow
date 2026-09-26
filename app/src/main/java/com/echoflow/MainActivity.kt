@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var target: EditText
     private lateinit var start: Button
     private lateinit var recordingSummary: TextView
+    private lateinit var teachingDiagnostics: TextView
     private val recorder by lazy { TeachingRecording.get(packageName) }
     private val refresh = object : Runnable {
         override fun run() { render(); handler.postDelayed(this, 500) }
@@ -84,6 +85,8 @@ class MainActivity : Activity() {
             })
             recordingSummary = TextView(this@MainActivity)
             addView(recordingSummary)
+            teachingDiagnostics = TextView(this@MainActivity)
+            addView(teachingDiagnostics)
             addView(Button(this@MainActivity).apply {
                 setText(R.string.open_accessibility_settings)
                 setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -144,5 +147,14 @@ class MainActivity : Activity() {
                 (action.screenAfter != null).toString(), (action.target != null).toString())
         }
         recordingSummary.text = getString(R.string.recording_detail, header, actionLines.joinToString("\n"))
+        val diagnostics = recording.eventDiagnostics
+        teachingDiagnostics.text = getString(R.string.teaching_event_diagnostics,
+            diagnostics.raw.entries.joinToString("  ") { "${it.key}=${it.value}" },
+            diagnostics.context.entries.joinToString("  ") { "${it.key}=${it.value}" },
+            diagnostics.pipelines.entries.joinToString("\n\n") { (trigger, counters) ->
+                "$trigger\n" + counters.entries.chunked(4).joinToString("\n") { row ->
+                    row.joinToString("  ") { "${it.key}=${it.value}" }
+                }
+            })
     }
 }

@@ -75,3 +75,26 @@ before integration; never send snapshots or traces wholesale.
 - Traces omit all label/text/description/sibling content, even ordinary input. Structural
   resource IDs/classes remain, and canonical snapshots independently retain non-password
   text locally. This is not a complete credential detector or privacy classifier.
+
+
+## Teaching diagnostics limitations
+
+- Owner-reported physical trials in Zomato and Chrome record SCROLL_UNKNOWN while
+  obvious taps and ordinary text entry remain absent. Delivery versus rejection is
+  unresolved until the new raw/pipeline counters are collected on-device. F6 is not
+  passed, and no Samsung T1–T14 result is inferred.
+- Counters describe notifications delivered to the service, not physical gestures
+  or events an app/Android never delivered. Existing platform notification timeout
+  and app accessibility behavior may affect delivery. Focus/selection are diagnostic
+  only; no click inference or resolver fallback was added.
+- Only the first rejecting gate is counted as an omission. Later stages are not
+  evaluated just for diagnostics. Sensitive and foreign sources remain uninspected;
+  skipped inspection and getter failure are distinct from an inspected missing source.
+- Context-loss counts are unavailable episodes, not counts of keyboard appearances
+  or foreign package identities. Repeated mismatches in one episode do not increment
+  again until a complete target snapshot returns. Opening EchoFlow may add own-app
+  events and a context loss before Stop; these are separated from target events.
+- Diagnostics contain fixed enum labels and saturating Long counts, not UI content,
+  arbitrary package names or event history. They reset at the next successful teaching
+  Start, freeze after Stop, and disappear on process death. They are not serialized,
+  persisted, logged or transmitted. Canonical snapshot privacy behavior is unchanged.
