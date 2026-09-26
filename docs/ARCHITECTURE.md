@@ -1,34 +1,56 @@
 # Architecture
 
-One `app` module, namespace `com.echoflow`, minSdk 26, compile/target SDK 35.
-A platform Activity and standard Android widgets keep the initial dependency surface
-small. No Compose, navigation framework, DI framework, database, or networking SDK.
+EchoFlow is a production-minded prototype for real-user teachable automation, not a
+judge-specific script. Keep one Kotlin Android app module (minSdk 26), platform UI,
+kotlinx.serialization, and plain AiProvider injection. No new runtime framework.
 
-| Package | Responsibility | Bootstrap state |
-| --- | --- | --- |
-| accessibility | Service lifecycle, UI descriptors and screen signatures | Shell and models |
-| recording | User demonstration traces | Models only |
-| flow | Versioned flows, slots, steps, selectors | Models only |
-| intent | MATCH / CLARIFY / UNKNOWN | Contract only |
-| replay | UI resolution and eventual execution | Resolution contract only |
-| safety | Local gates and redaction | Package placeholder |
-| storage | Versioned local persistence | Package placeholder |
-| reporting | Run and step logs | Models only |
-| speech | Explicit speech input | Package placeholder |
-| ai | Provider-independent typed requests/results | Interface and Gemini stub |
-| util | Strict JSON serialization | Implemented |
+Packages remain accessibility, recording, flow, intent, replay, safety, storage,
+reporting, speech, ai and util. Activity and service lifecycle shell exist; other
+feature packages contain contracts or placeholders. No traversal, recorder, storage,
+replay, networking, speech, synthesis or local inference is implemented.
 
-Planned data path: explicit demonstration → redacted RecordedTrace → AiProvider →
-reviewed Flow → intent decision → locally gated replay → RunLog. This path does not
-execute yet. Deterministic selector resolution should precede optional AI fallback.
-An AI-selected node is only a proposal tied to a snapshot; execution must revalidate it.
+Planned path: explicit teaching → minimized trace → typed draft → user review →
+persistent Flow. Intent matching receives only FlowSummary and SlotSummary, never
+full flows or UI metadata. Matching yields MATCH, CLARIFY or UNKNOWN. CLARIFY retains
+resolved values and missing slots; a future execution segment can retain a
+RunContinuation with the next step and clarification, then revalidate before resuming.
 
-AccessibilityService is protected by BIND_ACCESSIBILITY_SERVICE and enabled manually
-in Android settings. It requests view IDs and interactive windows, but performs no
-capture or gestures. No INTERNET or microphone permission is declared. App backup is
-disabled. Runtime target-package restriction belongs in the next inspection milestone.
+Flow separates purpose (StepRole) from variability (StepBinding). Slot boundStepIds
+represent demonstrated substitution; SlotSynthesis requests bounded undemonstrated
+actions such as quantity steppers and saved-address rows. Schemas do not implement
+these algorithms. Selectors express container, semantic anchor, ordinal and literal
+or slot values. Deterministic resolution precedes semantic/AI fallback. Paths and
+snapshot node IDs are never assumed durable selectors.
 
-Provider selection will be ordinary constructor injection when consumers exist.
-Only the adapter knows the Gemini name; no vendor dependency or credential is present.
-Future LocalModelProvider implements exactly AiProvider. Strict JSON rejects malformed
-shapes but is not semantic validation or a safety guarantee.
+AiProvider is replaceable; GeminiAiProvider remains a non-networking stub. All AI
+outputs are typed untrusted proposals requiring strict parsing and local semantic
+validation. Never execute raw model text or relax parsing to accommodate poor output.
+
+## Future mandatory safety requirements
+
+- Package allowlisting and an active target package for capture and every action.
+- Explicit recording/execution state; no automatic action outside an active flow.
+- Bounded node traversal, bounded action/retry loops, and a stuck deadline within
+  30 seconds for T10 (not merely a separate timeout for each retry).
+- Independent local credential gate before every dispatched action, including
+  gestures, node actions and global actions; fail closed on unreadable/unknown state.
+- No taps on payment, OTP, password or authentication screens. Hand control to user.
+- User-visible active, paused and hand-off state; explicit cancellation and safe resume.
+- No background persistence of raw sensitive UI data. No raw tree transmission;
+  only explicitly minimized/redacted data may be considered for AI.
+- Learned flows must eventually persist with versioning, deletion and privacy policy.
+
+The service declares window content, view IDs, relevant events and gesture capability
+for future automation, but performs no capture or dispatch. Capability is not
+authorization. No INTERNET or microphone permission exists; backup is disabled.
+
+Inspectable learned steps do not imply manual confirmation before every replay step.
+requiresUserConfirmation defaults false and is independent of the mandatory credential
+gate. Teaching confirmation (T1) and ambiguity clarification (T13) are separate from
+unattended replay (T2).
+
+Reporting distinguishes COMPLETED (ordinary task completion), COMPLETED_TO_BOUNDARY
+(successful completion up to credential boundary), ASKED_USER (paused segment),
+STUCK, FAILED and CANCELLED. StopReason and stoppedAtStepId explain why/where; a
+boundary-blocked step is NOT_DISPATCHED, never falsely marked performed.
+These are contracts, not implemented safety or reporting behavior.

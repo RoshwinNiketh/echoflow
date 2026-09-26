@@ -3,6 +3,7 @@ package com.echoflow.ai
 import com.echoflow.accessibility.ScreenSignature
 import com.echoflow.accessibility.UiNodeDescriptor
 import com.echoflow.flow.Flow
+import com.echoflow.flow.FlowSummary
 import com.echoflow.flow.Step
 import com.echoflow.intent.IntentDecision
 import com.echoflow.recording.RecordedTrace
@@ -22,7 +23,7 @@ sealed class FlowSynthesisResult {
 }
 
 @Serializable
-data class MatchIntentRequest(val utterance: String, val availableFlows: List<Flow>)
+data class MatchIntentRequest(val utterance: String, val availableFlows: List<FlowSummary>)
 
 @Serializable
 data class ResolveUiFallbackRequest(

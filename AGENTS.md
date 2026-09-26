@@ -15,7 +15,18 @@ AI decisions are untrusted proposals. Future execution must validate schema sema
 package scope, current snapshot membership, confirmation, and cancellation locally.
 
 Use JDK 17 or 21 with the checked-in Gradle wrapper. Run `./gradlew :app:assembleDebug
-:app:lintDebug` for relevant changes. Keep documentation aligned with actual behavior.
+:app:testDebugUnitTest :app:lintDebug` for relevant changes. Keep documentation aligned with actual behavior.
 T1–T14 remain NOT TESTED until their prescribed evidence exists. Compilation is not
 device validation. Record device, app version, date, repetitions, and evidence for
 future test results. Avoid additional modules, DI frameworks, or speculative refactors.
+
+Official Samsung T1–T14 definitions in docs/TEST_MATRIX.md must never be renumbered,
+reinterpreted, or replaced. Internal engineering/feasibility tests use F1/F2/etc.
+Optimize for a real-user-capable architecture, not a demo-only script. Never hard-code
+judge examples or package-specific flows; example fixtures are not executable policy.
+Future accessibility capture/actions must be package-scoped, state-gated, bounded,
+and protected by a local credential gate before every action. Fail closed on unknown
+state. Prefer deterministic UI resolution before AI fallback. Never execute raw LLM
+text or loosen strict schema parsing to tolerate poor model output. AI proposals
+must pass local semantic validation. Inspectable flows do not mean every replay
+action requires confirmation; credential safety is independent of that flag.

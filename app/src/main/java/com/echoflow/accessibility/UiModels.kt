@@ -22,6 +22,14 @@ data class UiNodeDescriptor(
     val password: Boolean,
     val visibleToUser: Boolean,
     val childIndexPath: List<Int>,
+    val inputType: Int? = null,
+    val siblingTexts: List<String> = emptyList(),
+    val parentNodeId: String? = null,
+    val focusable: Boolean? = null,
+    val selected: Boolean? = null,
+    val checked: Boolean? = null,
+    // Android accessibility action IDs; null means not observed, empty means none.
+    val supportedActions: List<Int>? = null,
 )
 
 /** Stable anchors are candidates until tested; no hashing algorithm is implemented. */

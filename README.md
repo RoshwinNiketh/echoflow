@@ -9,7 +9,7 @@ Use JDK 17 or 21, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_H
 or create an ignored `local.properties` with `sdk.dir=<your SDK path>`.
 
 ```sh
-./gradlew :app:assembleDebug :app:lintDebug
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
 On Windows use `gradlew.bat`. Output: `app/build/outputs/apk/debug/app-debug.apk`.

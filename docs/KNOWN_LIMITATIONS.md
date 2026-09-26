@@ -1,17 +1,23 @@
 # Known limitations
 
-- AccessibilityService is a lifecycle shell; enabling it does not inspect or record UI.
-- No physical-device evidence exists. Accessibility coverage and node stability vary
-  with app rendering, updates, localization, dynamic content, and Android/OEM behavior.
-- All T1–T14 remain NOT TESTED. Build success cannot establish runtime feasibility.
-- Serialization checks shape only. Semantic validation, redaction, safety gates,
-  persistence/migrations, and snapshot freshness checks remain future work.
-- GeminiAiProvider is a typed non-networking stub. No real synthesis, matching, fallback,
-  model configuration, or API-key path exists. LocalModelProvider is not implemented.
-- No recorder, replay, speech, cross-app automation, background capture, or gesture
-  injection is implemented. Package-wide event subscription must be narrowed before
-  the next inspector captures data.
-- No official Theme 3 brief or T1–T14 definitions were provided; scope and test mapping
-  need reconciliation if an external rubric differs from these provisional tests.
-- SDK 35 targeting is a prototype build choice; distribution requirements are outside
-  this bootstrap. This project does not claim store readiness or accessibility-tool status.
+The service is a lifecycle shell, with window-content and gesture capabilities declared.
+There is no node traversal, recorder, replay, synthesis algorithm, persistence, speech,
+networking, Gemini client, local inference or cross-app automation.
+
+The refined contracts represent slot synthesis, anchored/ordinal selectors, partial
+clarification state, compact matching summaries and boundary reporting. They do not
+implement those features. Strict serialization and schema-version checks do not provide
+semantic validation, redaction, credential detection or execution safety.
+
+No physical-device/target-app evaluation exists. All Samsung T1–T14, bonuses and
+physical feasibility cases remain NOT TESTED. JVM schema tests cannot establish
+accessibility coverage, selector stability, unattended replay or safe payment hand-off.
+
+Future implementation must resolve container/anchor ambiguity, semantic result ordering,
+synthesis limits, continuation persistence/revalidation, a 30-second stuck deadline and
+fail-closed credential detection before dispatch. Accessibility behavior varies by
+rendering technology, language, app update, Android version and OEM.
+
+Version 2 Flow and RunLog break the bootstrap contracts. No migration exists.
+No durable stored user data is known. Explicit versioned imports and migrations are
+required before persistence ships. The app is not production-ready or store-certified.
