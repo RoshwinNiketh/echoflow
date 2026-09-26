@@ -1,0 +1,189 @@
+package com.echoflow.recording
+
+import com.echoflow.accessibility.*
+import com.echoflow.flow.ActionType
+import java.util.UUID
+
+/** Memory-only teaching evidence. All entry points serialized; no platform objects or dispatch. */
+class RecordingSessionController(
+    private val sessions: AccessibilitySessionController,
+    private val ownPackage: String,
+    private val limits: RecordingLimits = RecordingLimits(),
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val epochMs: () -> Long = System::currentTimeMillis,
+) : AutoCloseable {
+    private var state = RecordingState.IDLE
+    private var bound: AccessibilitySessionState.Active? = null
+    private var traceId: String? = null
+    private var startedAt = 0L
+    private var endedAt: Long? = null
+    private val actions = mutableListOf<RecordedAction>()
+    private var diagnostic: RecordingDiagnostic? = null
+    private data class Key(val resourceId: String?, val className: String?, val bounds: NodeBounds, val path: List<Int>)
+    private data class Pending(var action: RecordedAction, val key: Key, val startMs: Long, var lastMs: Long)
+    private data class Awaiting(val actionId: String, val beforeSnapshotId: String, val revision: Long, val eventEpochMs: Long)
+    private data class Duplicate(val key: Key, val notificationTimeMs: Long, val receivedMs: Long)
+    private var pending: Pending? = null
+    private var awaiting: Awaiting? = null
+    private var lastClick: Duplicate? = null
+    private val sessionChanged: () -> Unit = { synchronized(this) { invalidateSessionIfNeeded() } }
+
+    init { sessions.addSessionListener(sessionChanged) }
+
+    @Synchronized fun start(): Boolean {
+        val active = sessions.state() as? AccessibilitySessionState.Active
+        if (active == null || active.targetPackage == ownPackage) {
+            diagnostic = RecordingDiagnostic.NO_OBSERVATION_SESSION
+            return false
+        }
+        bound = active; traceId = UUID.randomUUID().toString(); startedAt = epochMs(); endedAt = null
+        actions.clear(); pending = null; awaiting = null; lastClick = null; diagnostic = null
+        state = if (currentSnapshot() != null) RecordingState.RECORDING else RecordingState.WAITING_FOR_TARGET_SNAPSHOT
+        return true
+    }
+
+    @Synchronized fun stop() {
+        if (isTeaching()) { flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED }
+    }
+
+    @Synchronized fun acceptsEvents(sessionId: String): Boolean {
+        invalidateSessionIfNeeded()
+        return isTeaching() && bound?.sessionId == sessionId
+    }
+
+    @Synchronized fun view(): RecordingView {
+        invalidateSessionIfNeeded(); flushExpired(nowMs())
+        val trace = traceId?.let { RecordedTrace(id = it, targetPackage = bound!!.targetPackage,
+            startedAtEpochMs = startedAt, endedAtEpochMs = endedAt,
+            actions = frozen(actions + listOfNotNull(pending?.action))) }
+        return RecordingView(state, bound?.sessionId, bound?.targetPackage, trace,
+            if (pending == null) 0 else 1, diagnostic)
+    }
+
+    /** Called BEFORE the service asks its existing coalescer to capture the resulting screen. */
+    @Synchronized fun onEvent(event: RecordingEvent) {
+        invalidateSessionIfNeeded()
+        if (!isTeaching()) return
+        val active = bound ?: return
+        if (event.sessionId != active.sessionId) return
+        if (event.packageName != active.targetPackage || event.packageName == ownPackage) {
+            unavailable(RecordingDiagnostic.FOREIGN_EVENT_OMITTED); return
+        }
+        val actionType = when (event.trigger) {
+            SnapshotTrigger.VIEW_CLICKED -> ActionType.CLICK
+            SnapshotTrigger.VIEW_TEXT_CHANGED -> ActionType.SET_TEXT
+            // The event alone does not reliably identify direction across widget types/API versions.
+            SnapshotTrigger.VIEW_SCROLLED -> ActionType.SCROLL_UNKNOWN
+            else -> return
+        }
+        val now = nowMs()
+        flushExpired(now)
+        val before = currentSnapshot()
+        if (state != RecordingState.RECORDING || before == null || before.capturedAtEpochMs > event.receivedAtEpochMs) {
+            unavailable(RecordingDiagnostic.WAITING_FOR_SNAPSHOT); return
+        }
+        state = RecordingState.RECORDING
+        if (event.sensitive) { omit(RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
+        val source = event.source
+        if (source == null) { omit(RecordingDiagnostic.SOURCE_UNAVAILABLE); return }
+        if (source.packageName != active.targetPackage) { omit(RecordingDiagnostic.FOREIGN_EVENT_OMITTED); return }
+        if (source.sensitive) { omit(RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
+        val resolution = RecordingTargetResolver.resolve(source, before.nodes)
+        val node = when (resolution) {
+            is TargetResolution.Resolved -> resolution.node
+            TargetResolution.Ambiguous -> { omit(RecordingDiagnostic.TARGET_AMBIGUOUS); return }
+            TargetResolution.Unresolved -> { omit(RecordingDiagnostic.TARGET_UNRESOLVED); return }
+        }
+        if (SnapshotPrivacy.isSensitive(node.password, node.inputType)) { omit(RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
+        if (actionType == ActionType.SET_TEXT && !node.editable) { omit(RecordingDiagnostic.TEXT_TARGET_NOT_EDITABLE); return }
+        val key = Key(node.viewIdResourceName, node.className, node.bounds, frozen(node.childIndexPath))
+        val duplicate = lastClick
+        // Only the identical platform timestamp and structural target qualify as an obvious duplicate.
+        if (actionType == ActionType.CLICK && duplicate != null && duplicate.key == key &&
+            event.notificationTimeMs == duplicate.notificationTimeMs && now - duplicate.receivedMs in 0..limits.duplicateWindowMs) {
+            diagnostic = RecordingDiagnostic.DUPLICATE_OMITTED; return
+        }
+        val previous = pending
+        if (previous != null && previous.key == key && previous.action.action == actionType) {
+            previous.lastMs = now
+            previous.action = previous.action.copy(screenAfter = null)
+            awaiting = Awaiting(previous.action.id, before.snapshotId, sessions.revision(active) ?: return, event.receivedAtEpochMs)
+            diagnostic = null
+            return
+        }
+        flushPending()
+        // No reliable intermediate after-screen exists when another distinct action precedes capture.
+        awaiting = null
+        if (actions.size >= limits.maxActions) {
+            diagnostic = RecordingDiagnostic.ACTION_LIMIT_REACHED; stop(); return
+        }
+        val recorded = RecordedAction(UUID.randomUUID().toString(), event.receivedAtEpochMs, actionType,
+            structuralNode(node), structuralSignature(before.screenSignature), redactedInput =
+                if (actionType == ActionType.SET_TEXT) "[REDACTED]" else null)
+        if (actionType == ActionType.SET_TEXT || actionType == ActionType.SCROLL_UNKNOWN) pending = Pending(recorded, key, now, now)
+        else actions.add(recorded)
+        lastClick = if (actionType == ActionType.CLICK) Duplicate(key, event.notificationTimeMs, now) else null
+        awaiting = Awaiting(recorded.id, before.snapshotId, sessions.revision(active) ?: return, event.receivedAtEpochMs)
+        diagnostic = null
+    }
+
+    /** The service forwards publication results; historical/rejected captures cannot fill after. */
+    @Synchronized fun onCapture(result: CaptureResult) {
+        invalidateSessionIfNeeded()
+        if (!isTeaching() || sessions.repository.read().latestResult !== result) return
+        val snapshot = currentSnapshot()
+        if (snapshot == null) { unavailable(RecordingDiagnostic.CONTEXT_UNAVAILABLE); return }
+        state = RecordingState.RECORDING
+        val wait = awaiting
+        if (wait != null && snapshot.snapshotId != wait.beforeSnapshotId && snapshot.capturedAtEpochMs >= wait.eventEpochMs &&
+            sessions.isCurrent(bound!!, wait.revision)) {
+            val after = structuralSignature(snapshot.screenSignature)
+            val waitingPending = pending
+            if (waitingPending?.action?.id == wait.actionId) waitingPending.action = waitingPending.action.copy(screenAfter = after)
+            else {
+                val index = actions.indexOfLast { it.id == wait.actionId }
+                if (index >= 0) actions[index] = actions[index].copy(screenAfter = after)
+            }
+            awaiting = null
+        }
+        flushExpired(nowMs())
+    }
+
+    private fun isTeaching() = state == RecordingState.RECORDING || state == RecordingState.WAITING_FOR_TARGET_SNAPSHOT
+    private fun currentSnapshot(): AccessibilitySnapshot? {
+        val active = bound ?: return null
+        if (!sessions.isCurrent(active)) return null
+        val result = sessions.repository.read().latestResult ?: return null
+        val snapshot = result.snapshot ?: return null
+        return snapshot.takeIf { result.status == CaptureStatus.SUCCESS && !it.incomplete &&
+            it.sessionId == active.sessionId && it.targetPackage == active.targetPackage && it.foregroundPackage == active.targetPackage }
+    }
+    private fun flushExpired(now: Long) {
+        val value = pending ?: return
+        val text = value.action.action == ActionType.SET_TEXT
+        if (now - value.lastMs >= (if (text) limits.textQuietMs else limits.scrollQuietMs) ||
+            now - value.startMs >= (if (text) limits.maxTextBurstMs else limits.maxScrollBurstMs)) flushPending()
+    }
+    private fun flushPending() { pending?.let { actions.add(it.action) }; pending = null }
+    private fun omit(reason: RecordingDiagnostic) { flushPending(); awaiting = null; lastClick = null; diagnostic = reason }
+    private fun unavailable(reason: RecordingDiagnostic) { omit(reason); state = RecordingState.WAITING_FOR_TARGET_SNAPSHOT }
+    private fun invalidateSessionIfNeeded() {
+        val active = bound ?: return
+        if (isTeaching() && !sessions.isCurrent(active)) { stop(); diagnostic = RecordingDiagnostic.OBSERVATION_CHANGED }
+    }
+    private fun structuralNode(node: UiNodeDescriptor) = node.copy(text = null, contentDescription = null,
+        siblingTexts = emptyList(), childIndexPath = frozen(node.childIndexPath),
+        supportedActions = node.supportedActions?.let(::frozen))
+    // Real observed structural anchors only; omit labels so echoed typed values cannot enter a trace.
+    private fun structuralSignature(signature: ScreenSignature) = signature.copy(
+        anchorViewIds = frozen(signature.anchorViewIds), anchorLabels = emptyList())
+
+    override fun close() { stop(); sessions.removeSessionListener(sessionChanged) }
+}
+
+/** Shared between service and diagnostics, never automatically restores a trace after process death. */
+object TeachingRecording {
+    private var instance: RecordingSessionController? = null
+    @Synchronized fun get(ownPackage: String): RecordingSessionController = instance ?: RecordingSessionController(
+        AccessibilityObservation.sessions, ownPackage).also { instance = it }
+}

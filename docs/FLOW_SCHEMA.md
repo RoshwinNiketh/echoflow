@@ -1,7 +1,7 @@
 # Domain contracts
 
 Canonical schemas are the @Serializable Kotlin classes. Flow and RunLog are version 2.
-RecordedTrace remains version 1; its added optional node metadata is additive.
+RecordedTrace is version 2 for teaching evidence with unknown scroll direction.
 EchoFlowJson uses the "type" discriminator, emits defaults and rejects unknown keys,
 unknown outcomes, malformed JSON and missing required fields. Parsing is not semantic
 validation. Flow and RunLog reject explicitly unsupported schema versions.
@@ -27,7 +27,8 @@ Never infer binding from role. A synthesized action must remain attributable to 
 slot through its input/selector SlotReference; future planners validate provenance.
 
 StepInput remains LITERAL(value) or SLOT(slotId). Actions remain CLICK, LONG_CLICK,
-SET_TEXT, SCROLL_FORWARD, SCROLL_BACKWARD, BACK and WAIT. Steps retain before/after
+SET_TEXT, SCROLL_FORWARD, SCROLL_BACKWARD, SCROLL_UNKNOWN, BACK and WAIT. SCROLL_UNKNOWN
+is observation evidence only, not an executable replay direction. Steps retain before/after
 signatures and timeoutMs. requiresUserConfirmation defaults false.
 Inspectable learned steps do not imply manual confirmation before every replay step.
 Credential gating is mandatory independently of this flag, before every action.
@@ -112,6 +113,21 @@ RecordedAction and RecordedTrace retain redacted demonstration observations. The
 engine now performs bounded traversal, password-classified redaction and candidate
 signature generation. Signature stability is unproven; full semantic privacy filtering
 and credential gating remain unimplemented.
+
+The teaching recorder emits RecordedTrace v2 with CLICK, SET_TEXT and SCROLL_UNKNOWN.
+SCROLL_UNKNOWN is the minimal additive ActionType needed because scroll notifications
+alone cannot reliably establish direction. No inference from gestures/indices occurs.
+RecordedAction fields are unchanged. The recorder emits structural target copies with
+text/contentDescription/siblingTexts omitted, and SET_TEXT.redactedInput is [REDACTED].
+Before/after signatures project real current observations to package/window/resource-ID
+anchors only; labels are omitted to avoid echoing typed values. These are demonstration
+evidence, not final selectors or proof of causality. Completed traces remain memory-only.
+
+Explicit v1 traces are rejected by the v2 constructor/decoder and require deliberate
+migration/review before any future import. No persisted user trace is known and no
+migrator exists. Missing schemaVersion still uses the current constructor default;
+future import code must require a version envelope. Existing enum values retain their
+names; older consumers will reject SCROLL_UNKNOWN. Flow/RunLog versions are unchanged.
 
 RunLog has id, nullable flowId (unknown intent), timestamps, terminalState, steps,
 reason, stoppedAtStepId and optional continuation. Null state/end means active.

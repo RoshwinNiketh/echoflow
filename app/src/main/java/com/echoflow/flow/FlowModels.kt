@@ -5,7 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class ActionType { CLICK, LONG_CLICK, SET_TEXT, SCROLL_FORWARD, SCROLL_BACKWARD, BACK, WAIT }
+enum class ActionType { CLICK, LONG_CLICK, SET_TEXT, SCROLL_FORWARD, SCROLL_BACKWARD, SCROLL_UNKNOWN, BACK, WAIT }
 
 @Serializable
 enum class StepRole { NAVIGATION, INPUT, SELECTION, CONFIRMATION, VERIFICATION }

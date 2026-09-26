@@ -6,8 +6,9 @@ kotlinx.serialization, and plain AiProvider injection. No new runtime framework.
 
 Packages remain accessibility, recording, flow, intent, replay, safety, storage,
 reporting, speech, ai and util. The canonical snapshot engine and explicit observation
-controls exist; other feature packages contain contracts or placeholders. No recorder,
-storage, replay, networking, speech, synthesis or local inference is implemented.
+controls and an in-memory teaching recorder exist; other feature packages contain
+contracts or placeholders. No storage, replay, networking, speech, synthesis or local
+inference is implemented.
 
 Planned path: explicit teaching → minimized trace → typed draft → user review →
 persistent Flow. Intent matching receives only FlowSummary and SlotSummary, never
@@ -123,3 +124,58 @@ See [Android AccessibilityNodeInfo](https://developer.android.com/reference/andr
 and [InputType flags](https://developer.android.com/reference/android/text/InputType).
 Limits, deadline caveats and metric definitions are in METRICS.md. Android IPC cannot
 be preempted by the traversal budget. No action is dispatched by any snapshot path.
+
+## Teaching recorder
+
+RecordingSessionController is a synchronized, memory-only consumer of canonical
+snapshots. It owns no Android connection, event, node or tree walker. The service
+copies source package/resource ID/class/bounds/clickable/editable/sensitive flags
+synchronously through its existing node adapter, closes the source handle, then
+delivers RecordingEvent before asking the unchanged CaptureCoalescer for a snapshot.
+The service forwards capture publication results afterward. Foreign context results
+are forwarded without accessing a foreign event source.
+
+States: IDLE → WAITING_FOR_TARGET_SNAPSHOT → RECORDING → STOPPED. Starting teaching
+requires an exact active observation binding and may occur while EchoFlow is foreground.
+A current, complete target snapshot arms recording. Missing/partial/foreign context
+flushes safe pending evidence and waits again. Observation stop/restart finalizes the
+bound trace and stops recording; it never follows another observation session. A new
+teaching Start replaces the previous trace. Process death discards all recording state.
+
+CLICK, SET_TEXT and SCROLL_UNKNOWN are the only demonstrated action types produced.
+Window events are state signals only. No BACK, long-click or scroll direction is
+inferred. The pure resolver first requires package/visibility, then exact resource ID
+and class (bounds disambiguate repeats). Without an ID it requires unique class/bounds/
+clickable/editable agreement. Missing IDs do not fall back to a different ID. Ambiguous,
+missing and sensitive targets produce bounded diagnostic codes, not guessed actions.
+
+Before evidence is the repository's current SUCCESS snapshot for the same session,
+target and foreground package, observed before post-event capture. Its capture time
+must not be newer than the event's received time. Historical and partial data are
+rejected. Traces retain a structural projection of that real ScreenSignature: package,
+window class and observed resource anchors; all label anchors are omitted for privacy.
+This is not a fabricated screen signature, nor a guarantee of exact pre-gesture state.
+
+After evidence attaches only to the latest waiting action/burst from a new, current,
+complete same-session capture, with matching context revision and a timestamp at least
+as new as the last burst event. A distinct action before capture leaves earlier after
+evidence unknown. Context loss, omission or stop invalidates waiting associations.
+No historical/stale capture can populate screenAfter.
+
+One pending text/scroll burst and one after-association are retained. Quiet thresholds
+are 600 ms text / 350 ms scroll; maximum burst spans are 2,000 / 1,000 ms. Expiry is
+evaluated on input, capture publication and status reads (no independent timer/queue).
+Distinct actions, Stop and context/session changes flush safe pending evidence. Click
+duplicates require the same structural target and identical platform event timestamp
+within 100 ms; real rapid clicks with different timestamps remain distinct.
+
+At most 200 logical actions (configurable); overflow stops with ACTION_LIMIT_REACHED.
+Returned trace/action/anchor collections are defensive immutable copies. Only the latest
+diagnostic enum is retained. Resource/class/path/bounds are evidence, not durable replay
+selectors. Snapshot-local IDs never become persistent selectors.
+
+The service never reads event.text or source text/contentDescription for teaching.
+Password-classified source/event/canonical target input is omitted. Even ordinary text
+is not copied: target text/description/siblings and signature label anchors are absent;
+SET_TEXT uses only the constant [REDACTED]. Existing canonical snapshots can still
+contain ordinary visible text locally. No raw trees or traces are persisted or sent.

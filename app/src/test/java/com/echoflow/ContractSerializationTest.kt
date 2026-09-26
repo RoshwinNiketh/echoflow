@@ -5,6 +5,9 @@ import com.echoflow.flow.*
 import com.echoflow.intent.IntentDecision
 import com.echoflow.replay.UiResolution
 import com.echoflow.reporting.*
+import com.echoflow.recording.RecordedAction
+import com.echoflow.recording.RecordedTrace
+import com.echoflow.accessibility.ScreenSignature
 import com.echoflow.util.EchoFlowJson
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
@@ -127,6 +130,21 @@ class ContractSerializationTest {
     @Test fun oldFlowVersionRejected() {
         val old = json.encodeToString(flow()).replace("\"schemaVersion\":2", "\"schemaVersion\":1")
         assertThrows(IllegalArgumentException::class.java) { json.decodeFromString<Flow>(old) }
+    }
+
+    @Test fun traceV2RoundTripsUnknownScrollWithoutInventedDirection() {
+        val trace = RecordedTrace(id = "trace", targetPackage = "example.app", startedAtEpochMs = 1,
+            endedAtEpochMs = 2, actions = listOf(RecordedAction("a", 1, ActionType.SCROLL_UNKNOWN, null,
+                ScreenSignature("example.app", "Window", listOf("id"), emptyList()))))
+        assertEquals(trace, json.decodeFromString<RecordedTrace>(json.encodeToString(trace)))
+        assertEquals(2, trace.schemaVersion)
+    }
+
+    @Test fun oldTraceVersionRequiresExplicitMigration() {
+        val trace = RecordedTrace(id = "trace", targetPackage = "example.app", startedAtEpochMs = 1,
+            endedAtEpochMs = 2, actions = emptyList())
+        val old = json.encodeToString(trace).replace("\"schemaVersion\":2", "\"schemaVersion\":1")
+        assertThrows(IllegalArgumentException::class.java) { json.decodeFromString<RecordedTrace>(old) }
     }
 
     private fun clarification() = IntentDecision.Clarify("Which restaurant?", "pizza",

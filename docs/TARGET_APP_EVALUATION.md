@@ -1,7 +1,9 @@
 # Physical-device accessibility evaluation
 
-No third-party app or physical device has been evaluated. F1–F7 and Samsung T1–T14
-remain NOT TESTED. Start with several candidate apps offering harmless browsing/search,
+The project owner supplied initial snapshot samples for YouTube, Chrome, Zomato and
+Amazon; see PROJECT_STATUS.md for the exact observations and missing context. They do
+not prove selector stability, recording fidelity or Samsung T1–T14. Continue evaluating
+several candidate apps offering harmless browsing/search,
 rather than assuming Amazon/Zomato offer the best accessibility. Never enter payment
 credentials, OTPs, passwords or other sensitive data for this protocol.
 

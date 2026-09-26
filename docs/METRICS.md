@@ -1,7 +1,8 @@
 # Snapshot and reliability metrics
 
-No physical-device benchmarks have been collected. Report N/A, not zero, for unmeasured
-runtime reliability. Unit fixture assertions are not real-app measurements.
+The project owner supplied initial physical snapshot samples in PROJECT_STATUS.md.
+No repeated representative benchmark or recorder fidelity result exists. Report N/A,
+not zero, for unmeasured reliability. JVM fixture assertions are not device measurements.
 
 Every successful or partial AccessibilitySnapshot has:
 - traversalDurationMs: monotonic elapsed time from before root acquisition through

@@ -5,9 +5,10 @@ Keep minSdk 26. Use kotlinx.serialization for persisted models and all AI contra
 Depend on AiProvider, never a vendor SDK outside its adapter. GeminiAiProvider is a
 stub; do not silently fabricate AI results. LocalModelProvider is future work.
 
-The next milestone is physical-device evidence that a real third-party app exposes
-useful, stable accessibility nodes. Do not build the full recorder, replay, synthesis,
-local model, or cross-app bonus before that evidence and an explicit follow-up scope.
+Initial physical snapshot feasibility is user-reported for YouTube, Chrome, Zomato
+and Amazon; selector stability is not established. Teaching recording is memory-only
+and observe-only. Do not add replay, synthesis, local model or cross-app behavior
+without explicit follow-up scope. Credential gating must precede any future dispatch.
 
 Never commit credentials, local.properties, .env files, signing keys, personal traces,
 or raw sensitive UI content. Do not add an API key to BuildConfig or resources.
@@ -42,3 +43,11 @@ serialization. AI must use a separate minimized/redacted representation. Snapsho
 IDs and candidate signatures are not durable selectors or proven screen identities.
 JVM evidence cannot mark runtime F1–F7 or Samsung T1–T14 passed. Current implementation
 dispatches zero UI actions/gestures; capability declarations are not authorization.
+
+The teaching recorder consumes only canonical current snapshots and copied structural
+event evidence. Never read event.text or source text/contentDescription for teaching.
+Keep literal input, screen labels and sibling labels out of traces; use structural
+projections of observed signatures. No historical/partial snapshot may authorize a
+demonstrated action. Preserve bounded coalescing, exact session binding, immutable
+trace copies, and ambiguity/unknown-direction diagnostics. F6 requires recorder device
+validation; snapshot counts do not prove F3, F8, B1 or Samsung T1–T14.

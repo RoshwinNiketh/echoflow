@@ -3,6 +3,7 @@ package com.echoflow.accessibility
 import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import com.echoflow.recording.RecordingSource
 
 /** Service-private adapter. Never cached; all wrappers are closed within the synchronous capture. */
 internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : SnapshotNode {
@@ -11,6 +12,17 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
     override val windowId: Int get() = node.windowId
     override val childCount: Int get() = node.childCount
     override fun child(index: Int): SnapshotNode? = node.getChild(index)?.let(::AndroidSnapshotNode)
+
+    /** One source, no walk and no text/description getter, even for ordinary input. */
+    fun recordingSource(expectedPackage: String, maxMetadataLength: Int): RecordingSource? {
+        if (packageName != expectedPackage) return null
+        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, node.inputType)
+        val bounds = Rect().also(node::getBoundsInScreen)
+        return RecordingSource(expectedPackage, node.viewIdResourceName?.take(maxMetadataLength),
+            node.className?.take(maxMetadataLength)?.toString(),
+            NodeBounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            node.isClickable, node.isEditable, sensitive)
+    }
 
     override fun read(limits: SnapshotLimits): NodeRead {
         var clipped = false

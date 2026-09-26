@@ -18,6 +18,8 @@ import com.echoflow.accessibility.AccessibilityObservation
 import com.echoflow.accessibility.AccessibilitySessionState
 import com.echoflow.accessibility.EchoFlowAccessibilityService
 import com.echoflow.accessibility.SnapshotPolicies
+import com.echoflow.recording.TeachingRecording
+import com.echoflow.recording.RecordingState
 
 class MainActivity : Activity() {
     private val sessions = AccessibilityObservation.sessions
@@ -26,6 +28,8 @@ class MainActivity : Activity() {
     private lateinit var summary: TextView
     private lateinit var target: EditText
     private lateinit var start: Button
+    private lateinit var recordingSummary: TextView
+    private val recorder by lazy { TeachingRecording.get(packageName) }
     private val refresh = object : Runnable {
         override fun run() { render(); handler.postDelayed(this, 500) }
     }
@@ -70,6 +74,16 @@ class MainActivity : Activity() {
             summary = TextView(this@MainActivity)
             addView(status)
             addView(summary)
+            addView(Button(this@MainActivity).apply {
+                setText(R.string.start_teaching)
+                setOnClickListener { recorder.start(); render() }
+            })
+            addView(Button(this@MainActivity).apply {
+                setText(R.string.stop_teaching)
+                setOnClickListener { recorder.stop(); render() }
+            })
+            recordingSummary = TextView(this@MainActivity)
+            addView(recordingSummary)
             addView(Button(this@MainActivity).apply {
                 setText(R.string.open_accessibility_settings)
                 setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -117,5 +131,18 @@ class MainActivity : Activity() {
                 SnapshotPolicies.signatureFingerprint(snapshot.screenSignature)) + "\n" +
                 getString(R.string.snapshot_currency, (repository.currentSnapshot === snapshot).toString())
         }
+        val recording = recorder.view()
+        val trace = recording.trace
+        val header = getString(R.string.recording_summary, recording.state.name,
+            trace?.actions?.size ?: 0, recording.pendingActionCount,
+            if (recording.state == RecordingState.STOPPED) trace?.id ?: "NONE" else "NONE",
+            recording.lastDiagnostic?.name ?: "NONE")
+        val actionLines = trace?.actions.orEmpty().mapIndexed { index, action ->
+            getString(R.string.recording_action, index + 1, action.action.name,
+                action.target?.viewIdResourceName ?: "NONE", action.target?.className ?: "NONE",
+                action.target?.clickable.toString(), action.target?.editable.toString(),
+                (action.screenAfter != null).toString(), (action.target != null).toString())
+        }
+        recordingSummary.text = getString(R.string.recording_detail, header, actionLines.joinToString("\n"))
     }
 }

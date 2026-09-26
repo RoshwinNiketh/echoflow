@@ -18,10 +18,12 @@ data class RecordedAction(
 
 @Serializable
 data class RecordedTrace(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val id: String,
     val targetPackage: String,
     val startedAtEpochMs: Long,
     val endedAtEpochMs: Long?,
     val actions: List<RecordedAction>,
-)
+) {
+    init { require(schemaVersion == 2) { "Unsupported RecordedTrace schema version: $schemaVersion" } }
+}
