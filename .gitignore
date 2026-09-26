@@ -1,5 +1,6 @@
 # Gradle files
 .gradle/
+.kotlin/
 build/
 
 # Local configuration file (sdk path, etc)
@@ -32,3 +33,24 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Secrets and signing material (never add real credentials to source)
+.env
+.env.*
+*.pem
+*.p12
+*.pfx
+*.key
+*api_key*
+*api-key*
+*apikey*
+secrets.properties
+secrets.*
+key.properties
+keystore.properties
+credentials*.json
+service-account*.json
+
+# Repository-local tool downloads and build caches
+.bootstrap-tools/
+.gradle-user-home/
