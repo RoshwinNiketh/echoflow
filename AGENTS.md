@@ -30,3 +30,15 @@ state. Prefer deterministic UI resolution before AI fallback. Never execute raw 
 text or loosen strict schema parsing to tolerate poor model output. AI proposals
 must pass local semantic validation. Inspectable flows do not mean every replay
 action requires confirmation; credential safety is independent of that flag.
+
+AccessibilityService is the only owner of the platform accessibility connection.
+Other EchoFlow subsystems consume immutable normalized snapshots. Use the canonical
+AccessibilitySnapshotEngine; never add independent rootInActiveWindow walkers or retain
+AccessibilityNodeInfo/AccessibilityEvent in domain state, repositories or async queues.
+Observation requires an explicit ACTIVE session with one exact package. Preserve
+node/depth/time/text/context bounds, capture-time password redaction and stop/restart
+invalidation. Raw snapshots are local/transient; no logs, disk persistence or network
+serialization. AI must use a separate minimized/redacted representation. Snapshot-local
+IDs and candidate signatures are not durable selectors or proven screen identities.
+JVM evidence cannot mark runtime F1–F7 or Samsung T1–T14 passed. Current implementation
+dispatches zero UI actions/gestures; capability declarations are not authorization.

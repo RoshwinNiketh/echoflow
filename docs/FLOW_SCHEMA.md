@@ -108,8 +108,10 @@ snapshot-local and must never be persisted as durable selectors.
 Never store AccessibilityNodeInfo in domain state. These models carry values only.
 
 ScreenSignature contains package/window class and candidate anchor IDs/labels.
-RecordedAction and RecordedTrace retain redacted demonstration observations. Stable
-signature generation, redaction and traversal are not implemented.
+RecordedAction and RecordedTrace retain redacted demonstration observations. The snapshot
+engine now performs bounded traversal, password-classified redaction and candidate
+signature generation. Signature stability is unproven; full semantic privacy filtering
+and credential gating remain unimplemented.
 
 RunLog has id, nullable flowId (unknown intent), timestamps, terminalState, steps,
 reason, stoppedAtStepId and optional continuation. Null state/end means active.

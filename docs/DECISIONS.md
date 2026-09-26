@@ -50,3 +50,36 @@ These questions do not block the bootstrap; they do affect subsequent milestones
 
 Remaining decisions: synthesis limits and insertion points, credential detector evidence,
 resumption lifecycle/persistence policy, and precise reading-order/anchor rules.
+
+## Canonical snapshot engine — 2026-09-27
+
+- Service alone owns platform access; one engine normalizes data for future consumers.
+- Plain capture-scoped node port enables JVM walker tests without mocking Android.
+- Synchronous depth-first traversal limits outstanding live handles to depth + 1;
+  all acquired handles are closed even on mismatches, exceptions, limits and Stop.
+- Exact package checks apply before root acquisition and to root/descendants. Cross-
+  package subtrees are excluded. No package picker or QUERY_ALL_PACKAGES permission.
+- Session UUID plus atomic publication prevents late results after Stop/restart.
+  Repository holds latest result and last complete snapshot only; no disk/history.
+- Corrected defaults: 2,000 nodes, depth 24, 500 ms cooperative deadline, 4,000 child
+  fetches, 160 chars/field, 4 sibling labels, 32 action IDs. A 300 ms coalescer retains
+  one trailing metadata request; window-state changes preempt it. No Android objects
+  or blocking sleeps in the scheduler. Timing is provisional pending device evidence.
+- Failures are typed and contain no exception messages. Partial captures retain useful
+  branches and carry incomplete reasons. Completeness is not a safety certificate.
+- Password-classified text/description is never read by the Android adapter; generic
+  policies also redact fixtures before sibling context. This is not CredentialGate.
+- Deterministic pruning and candidate signatures are generic; stability remains unproven.
+- MainActivity displays controls and safe metrics/fingerprint only, no node samples.
+- API 26–32 pooling is respected with recycle; API 33+ uses reference release only.
+- No AI provider or unrelated flow contract changes; no UI actions, recorder, network,
+  screenshots, persistence, speech or model execution. No instrumentation scaffolding.
+
+Physical measurements must inform throttle/deadline tuning, possible worker isolation,
+window-class consistency and any future minimized diagnostics/AI representation.
+
+Foreign contents remain prohibited, but package transitions are retained as sanitized
+safety state. A transition invalidates currentSnapshot and advances a context revision
+so an older target capture cannot overwrite it. Historical data is not actionable.
+Traversal budgets protect resources; pruning operates after bounded full collection,
+not by making the walker stop at an artificially small node count.

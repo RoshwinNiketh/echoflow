@@ -47,6 +47,7 @@ These are not Samsung T-tests. Their IDs cannot replace or redefine T1–T14.
 | F7 | Screen-signature repeatability | NOT TESTED | None |
 | F8 | Credential detector unit/integration checks | NOT TESTED | None |
 | F9 | JVM contract serialization, strict parsing, schema versions | PASSED (JVM only) | 2026-09-27: ContractSerializationTest, 16 tests, 0 failures/errors; app/build/test-results/testDebugUnitTest/TEST-com.echoflow.ContractSerializationTest.xml |
+| F10 | Snapshot policies, 1,200-node traversal, package transitions, bounded coalescing, session invalidation and immutable publication | PASSED (JVM only) | SnapshotEngineTest: 43 tests; CaptureCoalescerTest: 9 tests; 0 failures/errors/skips; app/build/test-results/testDebugUnitTest/TEST-com.echoflow.accessibility.*.xml |
 
 For runtime evidence record date, commit, device/OS, app/version, scenario, attempts,
 expected/observed result and redacted evidence. Owners are unassigned until explicitly

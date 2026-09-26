@@ -1,6 +1,16 @@
 <resources>
     <string name="app_name">EchoFlow</string>
-    <string name="bootstrap_message">EchoFlow — Samsung PRISM Theme 3\n\nBootstrap only. Recording, replay, speech, and AI are not implemented.\n\nNext milestone: inspect UI nodes in a real third-party app on a physical device.\n\nAccessibility access can expose screen content. This bootstrap does not capture, store, or transmit it. You can disable access in Android settings at any time.</string>
-    <string name="accessibility_description">EchoFlow research prototype for teachable voice automation. Enable only for an intentional device evaluation. This bootstrap does not record or perform actions.</string>
+    <string name="bootstrap_message">EchoFlow — observation diagnostics\n\nStart explicitly for one exact target package. While active, bounded UI snapshots remain in memory. Password-classified fields are omitted; other visible text may be private. Stop clears snapshots. No recording, replay, storage, or network transmission. No UI actions are performed.\n\nUse harmless screens only. Switch to the target app after Start, then return here for metrics. Disable access in Android settings at any time.</string>
+    <string name="accessibility_description">EchoFlow observes bounded UI snapshots only during an explicitly started, package-scoped session. Password-classified text is omitted. Stop clears in-memory snapshots. No actions or network transmission.</string>
     <string name="open_accessibility_settings">Open accessibility settings</string>
+    <string name="target_package_hint">Exact target package (org.example.app)</string>
+    <string name="start_observation">Start observation session</string>
+    <string name="stop_observation">Stop observation and clear snapshots</string>
+    <string name="invalid_target">Enable the service and enter a valid third-party package identifier.</string>
+    <string name="session_idle">IDLE — nothing is observed</string>
+    <string name="session_active">ACTIVE\nSession: %1$s\nTarget: %2$s</string>
+    <string name="observation_status">Service enabled: %1$s\n%2$s\n</string>
+    <string name="no_snapshot">Latest result: %1$s\nNo current snapshot. Last complete snapshot: %2$s</string>
+    <string name="snapshot_currency">Snapshot current for latest result: %1$s. Historical snapshots must not authorize actions.</string>
+    <string name="snapshot_summary">Latest result: %1$s\nSnapshot: %2$s\nPackage: %3$s\nCapture epoch ms: %4$s\nVisited/normalized/pruned: %5$s\nCapture duration ms: %6$s\nIncomplete reasons: %7$s\nSignature IDs/labels: %8$s\nResource IDs/visible text/descriptions/actionable: %9$s\nMax depth: %10$s\nTrigger: %11$s\nCandidate signature fingerprint: %12$s</string>
 </resources>
