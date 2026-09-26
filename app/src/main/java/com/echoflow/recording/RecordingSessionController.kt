@@ -19,6 +19,8 @@ class RecordingSessionController(
     private var endedAt: Long? = null
     private val actions = mutableListOf<RecordedAction>()
     private var diagnostic: RecordingDiagnostic? = null
+    private var counters = TeachingCounters()
+    private var contextLost = false
     private data class Key(val resourceId: String?, val className: String?, val bounds: NodeBounds, val path: List<Int>)
     private data class Pending(var action: RecordedAction, val key: Key, val startMs: Long, var lastMs: Long)
     private data class Awaiting(val actionId: String, val beforeSnapshotId: String, val revision: Long, val eventEpochMs: Long)
@@ -38,6 +40,7 @@ class RecordingSessionController(
         }
         bound = active; traceId = UUID.randomUUID().toString(); startedAt = epochMs(); endedAt = null
         actions.clear(); pending = null; awaiting = null; lastClick = null; diagnostic = null
+        counters = TeachingCounters(); contextLost = false
         state = if (currentSnapshot() != null) RecordingState.RECORDING else RecordingState.WAITING_FOR_TARGET_SNAPSHOT
         return true
     }
@@ -57,7 +60,7 @@ class RecordingSessionController(
             startedAtEpochMs = startedAt, endedAtEpochMs = endedAt,
             actions = frozen(actions + listOfNotNull(pending?.action))) }
         return RecordingView(state, bound?.sessionId, bound?.targetPackage, trace,
-            if (pending == null) 0 else 1, diagnostic)
+            if (pending == null) 0 else 1, diagnostic, counters.snapshot())
     }
 
     /** Called BEFORE the service asks its existing coalescer to capture the resulting screen. */
@@ -66,8 +69,23 @@ class RecordingSessionController(
         if (!isTeaching()) return
         val active = bound ?: return
         if (event.sessionId != active.sessionId) return
+        counters.raw(event.trigger)
+        counters.context(when (event.packageName) {
+            active.targetPackage -> TeachingCounter.TARGET_EVENTS
+            ownPackage -> TeachingCounter.OWN_EVENTS
+            else -> TeachingCounter.FOREIGN_EVENTS
+        })
+        fun count(counter: PipelineCounter) = counters.pipeline(event.trigger, counter)
+        fun reject(counter: PipelineCounter, reason: RecordingDiagnostic, contextUnavailable: Boolean = false) {
+            count(PipelineCounter.OMITTED); count(counter)
+            if (contextUnavailable) unavailable(reason) else omit(reason)
+        }
         if (event.packageName != active.targetPackage || event.packageName == ownPackage) {
-            unavailable(RecordingDiagnostic.FOREIGN_EVENT_OMITTED); return
+            if (event.trigger in TeachingCounters.actionTriggers) {
+                count(PipelineCounter.FOREIGN_EVENTS); count(PipelineCounter.SOURCE_SKIPPED)
+                reject(PipelineCounter.OMIT_FOREIGN_EVENT, RecordingDiagnostic.FOREIGN_EVENT_OMITTED, true)
+            }
+            return
         }
         val actionType = when (event.trigger) {
             SnapshotTrigger.VIEW_CLICKED -> ActionType.CLICK
@@ -76,35 +94,64 @@ class RecordingSessionController(
             SnapshotTrigger.VIEW_SCROLLED -> ActionType.SCROLL_UNKNOWN
             else -> return
         }
+        count(PipelineCounter.TARGET_EVENTS)
+        val inspection = event.sourceInspection ?: SourceInspection(
+            present = if (event.sensitive) null else event.source != null,
+            packageMatched = event.source?.let { it.packageName == active.targetPackage },
+            skipped = event.sensitive)
+        when (inspection.present) {
+            true -> count(PipelineCounter.SOURCE_PRESENT)
+            false -> count(PipelineCounter.SOURCE_MISSING)
+            null -> Unit
+        }
+        when (inspection.packageMatched) {
+            true -> count(PipelineCounter.SOURCE_PACKAGE_MATCHED)
+            false -> count(PipelineCounter.SOURCE_PACKAGE_MISMATCH)
+            null -> Unit
+        }
+        if (inspection.skipped) count(PipelineCounter.SOURCE_SKIPPED)
+        if (inspection.readFailed) count(PipelineCounter.SOURCE_READ_FAILED)
         val now = nowMs()
         flushExpired(now)
         val before = currentSnapshot()
         if (state != RecordingState.RECORDING || before == null || before.capturedAtEpochMs > event.receivedAtEpochMs) {
-            unavailable(RecordingDiagnostic.WAITING_FOR_SNAPSHOT); return
+            count(PipelineCounter.BEFORE_UNAVAILABLE)
+            reject(PipelineCounter.OMIT_BEFORE, RecordingDiagnostic.WAITING_FOR_SNAPSHOT, true); return
         }
+        count(PipelineCounter.BEFORE_AVAILABLE)
         state = RecordingState.RECORDING
-        if (event.sensitive) { omit(RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
+        if (event.sensitive) { reject(PipelineCounter.OMIT_SENSITIVE, RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
         val source = event.source
-        if (source == null) { omit(RecordingDiagnostic.SOURCE_UNAVAILABLE); return }
-        if (source.packageName != active.targetPackage) { omit(RecordingDiagnostic.FOREIGN_EVENT_OMITTED); return }
-        if (source.sensitive) { omit(RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
+        if (source == null) {
+            reject(if (inspection.packageMatched == false) PipelineCounter.OMIT_SOURCE_PACKAGE else PipelineCounter.OMIT_SOURCE,
+                RecordingDiagnostic.SOURCE_UNAVAILABLE); return
+        }
+        if (source.packageName != active.targetPackage) { reject(PipelineCounter.OMIT_SOURCE_PACKAGE, RecordingDiagnostic.FOREIGN_EVENT_OMITTED); return }
+        if (source.sensitive) { reject(PipelineCounter.OMIT_SENSITIVE, RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
         val resolution = RecordingTargetResolver.resolve(source, before.nodes)
+        count(when (resolution) {
+            is TargetResolution.Resolved -> PipelineCounter.RESOLVED
+            TargetResolution.Ambiguous -> PipelineCounter.AMBIGUOUS
+            TargetResolution.Unresolved -> PipelineCounter.UNRESOLVED
+        })
         val node = when (resolution) {
             is TargetResolution.Resolved -> resolution.node
-            TargetResolution.Ambiguous -> { omit(RecordingDiagnostic.TARGET_AMBIGUOUS); return }
-            TargetResolution.Unresolved -> { omit(RecordingDiagnostic.TARGET_UNRESOLVED); return }
+            TargetResolution.Ambiguous -> { reject(PipelineCounter.OMIT_AMBIGUOUS, RecordingDiagnostic.TARGET_AMBIGUOUS); return }
+            TargetResolution.Unresolved -> { reject(PipelineCounter.OMIT_UNRESOLVED, RecordingDiagnostic.TARGET_UNRESOLVED); return }
         }
-        if (SnapshotPrivacy.isSensitive(node.password, node.inputType)) { omit(RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
-        if (actionType == ActionType.SET_TEXT && !node.editable) { omit(RecordingDiagnostic.TEXT_TARGET_NOT_EDITABLE); return }
+        if (SnapshotPrivacy.isSensitive(node.password, node.inputType)) { reject(PipelineCounter.OMIT_SENSITIVE, RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
+        if (actionType == ActionType.SET_TEXT && !node.editable) { reject(PipelineCounter.OMIT_NOT_EDITABLE, RecordingDiagnostic.TEXT_TARGET_NOT_EDITABLE); return }
         val key = Key(node.viewIdResourceName, node.className, node.bounds, frozen(node.childIndexPath))
         val duplicate = lastClick
         // Only the identical platform timestamp and structural target qualify as an obvious duplicate.
         if (actionType == ActionType.CLICK && duplicate != null && duplicate.key == key &&
             event.notificationTimeMs == duplicate.notificationTimeMs && now - duplicate.receivedMs in 0..limits.duplicateWindowMs) {
+            count(PipelineCounter.DUPLICATE_OR_COALESCED)
             diagnostic = RecordingDiagnostic.DUPLICATE_OMITTED; return
         }
         val previous = pending
         if (previous != null && previous.key == key && previous.action.action == actionType) {
+            count(PipelineCounter.DUPLICATE_OR_COALESCED)
             previous.lastMs = now
             previous.action = previous.action.copy(screenAfter = null)
             awaiting = Awaiting(previous.action.id, before.snapshotId, sessions.revision(active) ?: return, event.receivedAtEpochMs)
@@ -115,8 +162,10 @@ class RecordingSessionController(
         // No reliable intermediate after-screen exists when another distinct action precedes capture.
         awaiting = null
         if (actions.size >= limits.maxActions) {
+            count(PipelineCounter.OMITTED); count(PipelineCounter.OMIT_LIMIT)
             diagnostic = RecordingDiagnostic.ACTION_LIMIT_REACHED; stop(); return
         }
+        count(PipelineCounter.ACCEPTED)
         val recorded = RecordedAction(UUID.randomUUID().toString(), event.receivedAtEpochMs, actionType,
             structuralNode(node), structuralSignature(before.screenSignature), redactedInput =
                 if (actionType == ActionType.SET_TEXT) "[REDACTED]" else null)
@@ -132,7 +181,12 @@ class RecordingSessionController(
         invalidateSessionIfNeeded()
         if (!isTeaching() || sessions.repository.read().latestResult !== result) return
         val snapshot = currentSnapshot()
-        if (snapshot == null) { unavailable(RecordingDiagnostic.CONTEXT_UNAVAILABLE); return }
+        if (snapshot == null) {
+            if (!contextLost) counters.context(TeachingCounter.CONTEXT_LOSSES)
+            contextLost = true
+            unavailable(RecordingDiagnostic.CONTEXT_UNAVAILABLE); return
+        }
+        contextLost = false
         state = RecordingState.RECORDING
         val wait = awaiting
         if (wait != null && snapshot.snapshotId != wait.beforeSnapshotId && snapshot.capturedAtEpochMs >= wait.eventEpochMs &&

@@ -297,4 +297,186 @@ class TeachingRecorderTest {
         recorder.onEvent(event()); assertEquals(1, actions().size)
         publish(); recorder.onEvent(event()); assertEquals(2, actions().size)
     }
+    private fun diagnostics() = recorder.view().eventDiagnostics
+    private fun count(counter: PipelineCounter, trigger: SnapshotTrigger = SnapshotTrigger.VIEW_CLICKED) =
+        diagnostics().pipelines.getValue(trigger).getValue(counter)
+
+    @Test fun rawClickSurvivesUnresolvedGate() {
+        ready(); recorder.onEvent(event(node = node(resource = "missing")))
+        assertEquals(1L, diagnostics().raw.getValue(SnapshotTrigger.VIEW_CLICKED))
+        assertEquals(1L, count(PipelineCounter.UNRESOLVED))
+        assertEquals(1L, count(PipelineCounter.OMIT_UNRESOLVED))
+        assertEquals(1L, count(PipelineCounter.OMITTED)); assertTrue(actions().isEmpty())
+    }
+    @Test fun rawTextSurvivesNonEditableGate() {
+        ready(); recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(1L, diagnostics().raw.getValue(SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(1L, count(PipelineCounter.OMIT_NOT_EDITABLE, SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertTrue(actions().isEmpty())
+    }
+    @Test fun allThreeAcceptedTypesHaveIndependentCounters() {
+        val input = node(editable = true); ready(listOf(input))
+        for (trigger in TeachingCounters.actionTriggers) {
+            recorder.onEvent(event(trigger, input))
+            assertEquals(1L, diagnostics().raw.getValue(trigger))
+            assertEquals(1L, count(PipelineCounter.TARGET_EVENTS, trigger))
+            assertEquals(1L, count(PipelineCounter.RESOLVED, trigger))
+            assertEquals(1L, count(PipelineCounter.ACCEPTED, trigger))
+            assertEquals(0L, count(PipelineCounter.OMITTED, trigger))
+        }
+        assertEquals(listOf(ActionType.CLICK, ActionType.SET_TEXT, ActionType.SCROLL_UNKNOWN), actions().map { it.action })
+    }
+    @Test fun focusedSelectedAndWindowEventsAreDiagnosticsOnly() {
+        ready()
+        for (trigger in listOf(SnapshotTrigger.VIEW_FOCUSED, SnapshotTrigger.VIEW_SELECTED,
+            SnapshotTrigger.WINDOW_STATE_CHANGED, SnapshotTrigger.WINDOW_CONTENT_CHANGED)) {
+            recorder.onEvent(event(trigger))
+            assertEquals(1L, diagnostics().raw.getValue(trigger))
+        }
+        assertTrue(actions().isEmpty())
+        assertTrue(diagnostics().pipelines.values.all { row -> row.values.all { it == 0L } })
+        assertEquals(4L, diagnostics().context.getValue(TeachingCounter.TARGET_EVENTS))
+    }
+    @Test fun sourceMissingAndPresentAreCountedIndependently() {
+        ready(); recorder.onEvent(event().copy(source = null)); recorder.onEvent(event())
+        assertEquals(1L, count(PipelineCounter.SOURCE_MISSING))
+        assertEquals(1L, count(PipelineCounter.SOURCE_PRESENT))
+        assertEquals(1L, count(PipelineCounter.SOURCE_PACKAGE_MATCHED))
+        assertEquals(1L, count(PipelineCounter.OMIT_SOURCE))
+        assertEquals(2L, count(PipelineCounter.BEFORE_AVAILABLE))
+    }
+    @Test fun sourceMismatchMetadataDoesNotRequireForeignSourceContents() {
+        ready(); recorder.onEvent(event().copy(source = null,
+            sourceInspection = SourceInspection(present = true, packageMatched = false)))
+        assertEquals(1L, count(PipelineCounter.SOURCE_PRESENT))
+        assertEquals(1L, count(PipelineCounter.SOURCE_PACKAGE_MISMATCH))
+        assertEquals(1L, count(PipelineCounter.OMIT_SOURCE_PACKAGE))
+        assertEquals(0L, count(PipelineCounter.SOURCE_MISSING)); assertTrue(actions().isEmpty())
+    }
+    @Test fun sourceReadFailureIsNotInventedAsMissing() {
+        ready(); recorder.onEvent(event().copy(source = null,
+            sourceInspection = SourceInspection(readFailed = true)))
+        assertEquals(1L, count(PipelineCounter.SOURCE_READ_FAILED))
+        assertEquals(0L, count(PipelineCounter.SOURCE_MISSING))
+        assertEquals(1L, count(PipelineCounter.OMIT_SOURCE))
+        assertEquals(1L, diagnostics().raw.getValue(SnapshotTrigger.VIEW_CLICKED))
+    }
+    @Test fun sensitiveEventSkipsSourceButRecordsOmissionGate() {
+        ready(); recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED, sensitive = true).copy(source = null))
+        assertEquals(1L, count(PipelineCounter.SOURCE_SKIPPED, SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(0L, count(PipelineCounter.SOURCE_MISSING, SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(1L, count(PipelineCounter.OMIT_SENSITIVE, SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(0L, count(PipelineCounter.RESOLVED, SnapshotTrigger.VIEW_TEXT_CHANGED))
+    }
+    @Test fun sensitiveSourceCountsPresentAndSensitiveGate() {
+        ready(); recorder.onEvent(event(node = node(password = true)))
+        assertEquals(1L, count(PipelineCounter.SOURCE_PRESENT))
+        assertEquals(1L, count(PipelineCounter.OMIT_SENSITIVE))
+        assertEquals(0L, count(PipelineCounter.RESOLVED)); assertTrue(actions().isEmpty())
+    }
+    @Test fun beforeUnavailableRetainsRawAndSourceCountsWithoutInvokingResolver() {
+        sessions.start(pkg, wall); recorder.start(); recorder.onEvent(event())
+        assertEquals(1L, diagnostics().raw.getValue(SnapshotTrigger.VIEW_CLICKED))
+        assertEquals(1L, count(PipelineCounter.SOURCE_PRESENT))
+        assertEquals(1L, count(PipelineCounter.BEFORE_UNAVAILABLE))
+        assertEquals(1L, count(PipelineCounter.OMIT_BEFORE))
+        assertEquals(0L, count(PipelineCounter.RESOLVED)); assertEquals(0L, count(PipelineCounter.UNRESOLVED))
+    }
+    @Test fun ambiguousGateIsDistinctFromUnresolved() {
+        val a = node(); ready(listOf(a, a.copy(nodeId = "n2"))); recorder.onEvent(event())
+        assertEquals(1L, count(PipelineCounter.AMBIGUOUS))
+        assertEquals(1L, count(PipelineCounter.OMIT_AMBIGUOUS))
+        assertEquals(0L, count(PipelineCounter.UNRESOLVED)); assertEquals(0L, count(PipelineCounter.ACCEPTED))
+    }
+    @Test fun ownForeignAndTargetEventsAreSeparateWithoutForeignContent() {
+        ready(); recorder.onEvent(event()); recorder.onEvent(event(packageName = own).copy(source = null))
+        recorder.onEvent(event(packageName = "secret.foreign.package").copy(source = null))
+        assertEquals(1L, diagnostics().context.getValue(TeachingCounter.TARGET_EVENTS))
+        assertEquals(1L, diagnostics().context.getValue(TeachingCounter.OWN_EVENTS))
+        assertEquals(1L, diagnostics().context.getValue(TeachingCounter.FOREIGN_EVENTS))
+        assertEquals(2L, count(PipelineCounter.FOREIGN_EVENTS))
+        assertEquals(2L, count(PipelineCounter.OMIT_FOREIGN_EVENT))
+        assertEquals(2L, count(PipelineCounter.SOURCE_SKIPPED))
+        assertEquals(1, actions().size)
+        assertFalse(diagnostics().toString().contains("secret.foreign.package"))
+        assertFalse(EchoFlowJson.format.encodeToString(recorder.view().trace!!).contains("secret.foreign.package"))
+    }
+    @Test fun contextLossCountsEpisodesAndTargetRecoveryRearmsIt() {
+        ready()
+        repeat(2) {
+            recorder.onCapture(sessions.packageMismatch(active(), "foreign.package", SnapshotTrigger.WINDOW_STATE_CHANGED, ++wall))
+        }
+        assertEquals(1L, diagnostics().context.getValue(TeachingCounter.CONTEXT_LOSSES))
+        publish()
+        recorder.onCapture(sessions.packageMismatch(active(), own, SnapshotTrigger.WINDOW_STATE_CHANGED, ++wall))
+        assertEquals(2L, diagnostics().context.getValue(TeachingCounter.CONTEXT_LOSSES))
+    }
+    @Test fun rejectedCaptureCannotChangeContextCounters() {
+        ready(); recorder.onCapture(CaptureResult(CaptureStatus.ROOT_UNAVAILABLE))
+        assertEquals(0L, diagnostics().context.getValue(TeachingCounter.CONTEXT_LOSSES))
+    }
+    @Test fun duplicateAndCoalescedCountEventsNotNewActions() {
+        val input = node(editable = true); ready(listOf(input))
+        val click = event(); recorder.onEvent(click); recorder.onEvent(click)
+        repeat(2) { recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED, input)) }
+        assertEquals(1L, count(PipelineCounter.ACCEPTED))
+        assertEquals(1L, count(PipelineCounter.DUPLICATE_OR_COALESCED))
+        assertEquals(1L, count(PipelineCounter.ACCEPTED, SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(1L, count(PipelineCounter.DUPLICATE_OR_COALESCED, SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(0L, count(PipelineCounter.OMITTED)); assertEquals(2, actions().size)
+    }
+    @Test fun countersStopFreezeAndNewStartResetsAllCounters() {
+        ready(); recorder.onEvent(event()); recorder.stop(); val stopped = diagnostics()
+        recorder.onEvent(event()); publish(); assertEquals(stopped, diagnostics())
+        recorder.start()
+        assertTrue(diagnostics().raw.values.all { it == 0L })
+        assertTrue(diagnostics().context.values.all { it == 0L })
+        assertTrue(diagnostics().pipelines.values.all { row -> row.values.all { it == 0L } })
+        assertEquals(1L, stopped.raw.getValue(SnapshotTrigger.VIEW_CLICKED))
+    }
+    @Test fun oldSessionEventsCannotPolluteNewCounters() {
+        ready(); val old = event(); sessions.start(pkg, ++wall); recorder.start(); recorder.onEvent(old)
+        assertTrue(diagnostics().raw.values.all { it == 0L })
+    }
+    @Test fun diagnosticsAreImmutableFixedCountersWithoutUiStrings() {
+        val input = node(editable = true, text = "secret typed text")
+        ready(listOf(input)); recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED, input))
+        val view = diagnostics(); val rendered = view.toString()
+        for (forbidden in listOf("secret typed text", "private typed value", pkg, "Widget", "search")) {
+            assertFalse(rendered.contains(forbidden))
+        }
+        assertEquals(SnapshotTrigger.entries.size, view.raw.size)
+        assertEquals(3, view.pipelines.size)
+        assertEquals(PipelineCounter.entries.size, view.pipelines.values.first().size)
+        assertThrows(UnsupportedOperationException::class.java) { (view.raw as MutableMap).clear() }
+        assertThrows(UnsupportedOperationException::class.java) { (view.context as MutableMap).clear() }
+        assertThrows(UnsupportedOperationException::class.java) { (view.pipelines as MutableMap).clear() }
+        assertThrows(UnsupportedOperationException::class.java) { (view.pipelines.values.first() as MutableMap).clear() }
+    }
+    @Test fun countersSaturateRatherThanOverflow() {
+        assertEquals(Long.MAX_VALUE, TeachingCounters.increment(Long.MAX_VALUE))
+        assertEquals(Long.MAX_VALUE, TeachingCounters.increment(Long.MAX_VALUE - 1))
+        assertEquals(1L, TeachingCounters.increment(0))
+    }
+
+    @Test fun actionLimitHasExplicitOmissionCounter() {
+        val limited = RecordingSessionController(sessions, own, RecordingLimits(maxActions = 1), { now }, { wall })
+        ready(controller = limited); limited.onEvent(event()); limited.onEvent(event())
+        val row = limited.view().eventDiagnostics.pipelines.getValue(SnapshotTrigger.VIEW_CLICKED)
+        assertEquals(1L, row.getValue(PipelineCounter.ACCEPTED))
+        assertEquals(1L, row.getValue(PipelineCounter.OMIT_LIMIT))
+        assertEquals(1L, row.getValue(PipelineCounter.OMITTED))
+        assertEquals(RecordingState.STOPPED, limited.view().state)
+    }
+    @Test fun rootUnavailableAndPartialSnapshotsShareOneContextLossEpisode() {
+        ready()
+        val result = CaptureResult(CaptureStatus.ROOT_UNAVAILABLE)
+        assertTrue(sessions.publish(active(), result)); recorder.onCapture(result)
+        publish(partial = true)
+        assertEquals(1L, diagnostics().context.getValue(TeachingCounter.CONTEXT_LOSSES))
+        publish()
+        assertTrue(sessions.publish(active(), result)); recorder.onCapture(result)
+        assertEquals(2L, diagnostics().context.getValue(TeachingCounter.CONTEXT_LOSSES))
+    }
+
 }
