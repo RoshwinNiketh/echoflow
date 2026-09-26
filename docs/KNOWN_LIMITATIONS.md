@@ -19,11 +19,9 @@ stability (F3), credential detection (F8), bonuses and Samsung T1–T14 are not 
 - A UI can change during traversal. Exact root/subtree package checks do not make a
   snapshot atomic or safe to act on. Future safety/replay must validate freshness and
   completeness. Partial/unknown data must never authorize an action.
-- One active target only. No package discovery or guarantee that a syntactically valid
-  package is installed. EchoFlow's own package cannot be selected in the UI; events
-  from it or another package invalidate current target context without reading contents.
-  A foreign event is conservatively treated as a context change even if background-
-  originated. It is not definitive foreground detection or credential detection.
+- One active target only. Package syntax does not prove installation. Foreign events
+  are classified from current window metadata rather than treated as departure by
+  package alone. Unknown window metadata fails closed; this is not a credential gate.
 - Content bursts coalesce into a final trailing capture, not a complete event history.
   Timer execution can be delayed by the Android main loop or platform IPC. Immediate
   window-state events preempt content work and can exceed the content capture rate.
@@ -31,9 +29,12 @@ stability (F3), credential detection (F8), bonuses and Samsung T1–T14 are not 
 - Larger traversal budgets (2,000 nodes/4,000 child requests) accommodate the design
   assumptions. The supplied physical samples fit the deadline, but do not establish a
   worst-case timing guarantee; the budget cannot preempt a blocking platform call.
-- Only rootInActiveWindow is observed, not a multi-window forest. A missing window ID
-  yields WINDOW_UNAVAILABLE; null root yields ROOT_UNAVAILABLE. Foreign embedded
-  subtrees are excluded and the snapshot marked incomplete.
+- One target application root is selected, optionally behind an IME/accessibility
+  overlay when it is uniquely focused. Other system overlays, multiple application
+  candidates, absent identities and more than 32 windows fail closed. Missing usable
+  window metadata produces WINDOW_UNAVAILABLE. Foreign subtrees remain excluded.
+  Window probing adds synchronous IPC outside the walker deadline/metrics; no new
+  device latency or Android window-selection validation is claimed.
 - Signature is an unproven heuristic. Stable-looking labels can change; numeric filters
   can remove useful anchors. A window event class is preferred, with root class as
   fallback, so signatures may differ if a window-state event was not observed.
@@ -56,7 +57,7 @@ before integration; never send snapshots or traces wholesale.
 - No teaching command/speech capture, user confirmation/save workflow, flow synthesis,
   persistence or replay. T1 and B1 are not passed by this recorder alone.
 - Accessibility notifications are imperfect proxies for human actions. A source may be
-  missing, replaced or ambiguous; such events are omitted with a diagnostic. No guessing.
+  missing, replaced or ambiguous. Null-source clicks now need strong bounded focus/selection correlation; otherwise they are omitted.
 - Only current complete snapshots qualify as before evidence. The first interaction
   before a target snapshot can be missed intentionally. Screens can change between
   snapshots; before/after are observed evidence, not an atomic causal transaction.
@@ -77,24 +78,37 @@ before integration; never send snapshots or traces wholesale.
   text locally. This is not a complete credential detector or privacy classifier.
 
 
-## Teaching diagnostics limitations
+## Teaching correlation and diagnostics limitations
 
-- Owner-reported physical trials in Zomato and Chrome record SCROLL_UNKNOWN while
-  obvious taps and ordinary text entry remain absent. Delivery versus rejection is
-  unresolved until the new raw/pipeline counters are collected on-device. F6 is not
-  passed, and no Samsung T1�T14 result is inferred.
-- Counters describe notifications delivered to the service, not physical gestures
-  or events an app/Android never delivered. Existing platform notification timeout
-  and app accessibility behavior may affect delivery. Focus/selection are diagnostic
-  only; no click inference or resolver fallback was added.
-- Only the first rejecting gate is counted as an omission. Later stages are not
-  evaluated just for diagnostics. Sensitive and foreign sources remain uninspected;
-  skipped inspection and getter failure are distinct from an inspected missing source.
-- Context-loss counts are unavailable episodes, not counts of keyboard appearances
-  or foreign package identities. Repeated mismatches in one episode do not increment
-  again until a complete target snapshot returns. Opening EchoFlow may add own-app
-  events and a context loss before Stop; these are separated from target events.
-- Diagnostics contain fixed enum labels and saturating Long counts, not UI content,
-  arbitrary package names or event history. They reset at the next successful teaching
-  Start, freeze after Stop, and disappear on process death. They are not serialized,
-  persisted, logged or transmitted. Canonical snapshot privacy behavior is unchanged.
+- Owner-reported Chrome counters establish that click events arrived with null sources,
+  while VIEW_TEXT_CHANGED stayed zero during the reported omnibox trial. Focus/selection/
+  content signals and heavy foreign/context churn were present. Scroll resolution worked
+  when before-context was available. Zomato/Chrome initially recorded SCROLL_UNKNOWN
+  without tap/text evidence. The new correlation path is not yet device-validated;
+  F6 remains unresolved, and Samsung T1-T14 remain NOT TESTED.
+- Missing/ambiguous focus sources still prevent click correlation and text fallback.
+  Focus/selection alone never produce actions. A complete trustworthy before snapshot
+  is required before the interaction; the first focus before such a snapshot may be lost.
+- Click correlation waits 400 ms, uses event-time proximity and permits one candidate
+  only. Conflicting evidence, callback delays beyond an additional 400 ms, context loss
+  and Stop omit pending clicks. Overlapping distinct clicks can be omitted intentionally.
+- Text fallback requires a recent unique editable episode and changed keyed content
+  state. Null, redacted or inaccessible text gives no comparison evidence. Programmatic
+  changes/autofill within an active focus episode cannot be distinguished perfectly from
+  typing with these signals; fallback is observed editable-change evidence, not proof
+  of physical keystrokes. No literal input is retained or exposed by the correlator.
+- Editing episodes have a 2 s inactivity and 10 s total bound. Text bursts keep the
+  existing 600 ms quiet / 2 s maximum span, so long phrases can split at those bounds.
+  A late direct text signal for already-covered fallback state is coalesced; genuinely
+  new input in that overlap needs a later changed complete snapshot to become evidence.
+- HMAC fingerprints use a fresh random teaching-session key, are never displayed or
+  serialized, and disappear with session state. Password flags/input types are checked
+  before fingerprinting. Mislabelled credentials remain an existing unresolved privacy
+  limitation; this task adds no credential classifier or action gate.
+- Counters measure delivered notifications and gate outcomes, not physical gestures.
+  Direct-path source omission may be followed by correlation acceptance; inspect both
+  sections. Skipped/failed source inspection is distinct from an inspected null source.
+  Context-loss counts measure unavailable episodes; classification/recovery counters
+  measure metadata probes. No arbitrary foreign package list or event history is kept.
+- Start resets diagnostics; Stop freezes them; process death loses them. No diagnostics,
+  fingerprints, traces or raw UI data are persisted, logged, transmitted or sent to AI.

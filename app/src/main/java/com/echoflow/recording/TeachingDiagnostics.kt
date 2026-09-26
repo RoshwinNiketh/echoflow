@@ -17,6 +17,18 @@ enum class PipelineCounter {
     OMIT_AMBIGUOUS, OMIT_UNRESOLVED, OMIT_NOT_EDITABLE, OMIT_LIMIT,
 }
 
+enum class CorrelationCounter {
+    FOCUS_SOURCE_PRESENT, FOCUS_SOURCE_MISSING, FOCUS_RESOLVED, FOCUS_AMBIGUOUS, FOCUS_UNRESOLVED,
+    SELECTION_SOURCE_PRESENT, SELECTION_SOURCE_MISSING, SELECTION_RESOLVED, SELECTION_AMBIGUOUS, SELECTION_UNRESOLVED,
+    FOCUS_SOURCE_SKIPPED, FOCUS_SOURCE_READ_FAILED, SELECTION_SOURCE_SKIPPED, SELECTION_SOURCE_READ_FAILED,
+    NULL_SOURCE_CLICKS, NULL_SOURCE_CLICK_PENDING, CLICK_CORRELATED_FROM_FOCUS, CLICK_CORRELATED_FROM_SELECTION,
+    CLICK_CORRELATION_AMBIGUOUS, CLICK_CORRELATION_TIMEOUT, CLICK_CORRELATION_CANCELLED, CLICK_COMPETING_NOTIFICATION,
+    CORRELATED_CLICK_ACCEPTED, CORRELATED_CLICK_DUPLICATE, EDITABLE_FOCUS_EPISODES, EDITABLE_FINGERPRINT_CHANGES,
+    FALLBACK_TEXT_ACCEPTED, FALLBACK_TEXT_COALESCED, SENSITIVE_EDITABLE_OMITTED,
+    DIRECT_TEXT_COVERED_BY_FALLBACK,
+    BENIGN_FOREIGN_RETAINED, CONFIRMED_TARGET_DEPARTURE, CONTEXT_UNCERTAIN, TARGET_WINDOW_RECOVERED,
+}
+
 /** Null source is not necessarily a missing source: inspection may be deliberately skipped. */
 data class SourceInspection(
     val present: Boolean? = null,
@@ -29,12 +41,15 @@ data class TeachingDiagnostics(
     val raw: Map<SnapshotTrigger, Long>,
     val context: Map<TeachingCounter, Long>,
     val pipelines: Map<SnapshotTrigger, Map<PipelineCounter, Long>>,
+    val correlation: Map<CorrelationCounter, Long>,
 )
 
 internal class TeachingCounters {
     private val raw = LongArray(SnapshotTrigger.entries.size)
     private val context = LongArray(TeachingCounter.entries.size)
     private val pipelines = Array(3) { LongArray(PipelineCounter.entries.size) }
+    private val correlation = LongArray(CorrelationCounter.entries.size)
+    fun correlation(counter: CorrelationCounter) { correlation[counter.ordinal] = increment(correlation[counter.ordinal]) }
     fun raw(trigger: SnapshotTrigger) { raw[trigger.ordinal] = increment(raw[trigger.ordinal]) }
     fun context(counter: TeachingCounter) { context[counter.ordinal] = increment(context[counter.ordinal]) }
     fun pipeline(trigger: SnapshotTrigger, counter: PipelineCounter) {
@@ -47,6 +62,7 @@ internal class TeachingCounters {
         immutable(actionTriggers.associateWith { trigger ->
             immutable(PipelineCounter.entries.associateWith { pipelines[actionTriggers.indexOf(trigger)][it.ordinal] })
         }),
+        immutable(CorrelationCounter.entries.associateWith { correlation[it.ordinal] }),
     )
     companion object {
         val actionTriggers = listOf(SnapshotTrigger.VIEW_CLICKED, SnapshotTrigger.VIEW_TEXT_CHANGED, SnapshotTrigger.VIEW_SCROLLED)

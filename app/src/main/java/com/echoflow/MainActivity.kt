@@ -155,6 +155,8 @@ class MainActivity : Activity() {
                 "$trigger\n" + counters.entries.chunked(4).joinToString("\n") { row ->
                     row.joinToString("  ") { "${it.key}=${it.value}" }
                 }
+            }, diagnostics.correlation.entries.chunked(3).joinToString("\n") { row ->
+                row.joinToString("  ") { "${it.key}=${it.value}" }
             })
     }
 }

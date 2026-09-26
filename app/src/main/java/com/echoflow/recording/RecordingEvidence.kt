@@ -26,6 +26,13 @@ data class RecordingEvent(
     val sourceInspection: SourceInspection? = null,
 )
 
+/** Gate evaluated before asking Android for an event source. No foreign source is inspected. */
+internal object TeachingSourcePolicy {
+    fun shouldInspect(expectedPackage: String, observedPackage: String?, trigger: SnapshotTrigger, sensitive: Boolean): Boolean =
+        observedPackage == expectedPackage && !sensitive && trigger in setOf(SnapshotTrigger.VIEW_CLICKED,
+            SnapshotTrigger.VIEW_TEXT_CHANGED, SnapshotTrigger.VIEW_SCROLLED, SnapshotTrigger.VIEW_FOCUSED, SnapshotTrigger.VIEW_SELECTED)
+}
+
 sealed class TargetResolution {
     data class Resolved(val node: UiNodeDescriptor) : TargetResolution()
     data object Ambiguous : TargetResolution()

@@ -7,6 +7,7 @@ import com.echoflow.recording.RecordingSource
 
 /** Service-private adapter. Never cached; all wrappers are closed within the synchronous capture. */
 internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : SnapshotNode {
+    private var closed = false
     // Keep one extra character so an overlong package can never match a valid 255-char target.
     override val packageName: String? get() = node.packageName?.take(256)?.toString()
     override val windowId: Int get() = node.windowId
@@ -52,6 +53,8 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
 
     @Suppress("DEPRECATION")
     override fun close() {
+        if (closed) return
+        closed = true
         // Pooling was removed in API 33; recycle is then deprecated and has no effect.
         if (Build.VERSION.SDK_INT < 33) node.recycle()
     }

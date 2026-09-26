@@ -61,12 +61,12 @@ These are contracts, not implemented safety or reporting behavior.
 AccessibilityService is the only owner of the platform accessibility connection.
 Other EchoFlow subsystems consume immutable normalized snapshots.
 
-EchoFlowAccessibilityService checks active session, exact event package, supported
-event type and a bounded 300 ms coalescer before requesting rootInActiveWindow. It supplies a
-capture-scoped AndroidSnapshotNode adapter to AccessibilitySnapshotEngine. The engine
-checks root/window/subtree package and traverses depth-first with a bounded stack.
-Only the service/adapter access Android roots and child handles; no downstream consumer
-may walk platform nodes. No event or node handle enters an asynchronous queue.
+EchoFlowAccessibilityService checks the active session and usable target-application
+window metadata before events can authorize teaching evidence. Target events then use
+the existing bounded 300 ms capture coalescer. Each capture revalidates the window and
+supplies a capture-scoped AndroidSnapshotNode to AccessibilitySnapshotEngine. This is
+still the only tree walker; root/window/subtree package checks and bounded depth-first
+traversal remain unchanged. No platform event/node/window enters an async queue.
 
 AccessibilitySessionController serializes start/stop/publication with one monitor.
 Capture does not hold this monitor. Each activation gets a new UUID; checks during
@@ -80,21 +80,36 @@ Failure results explicitly distinguish inactive, mismatched, unavailable root/wi
 and error; partial data is TRUNCATED with reasons. Last complete data is historical,
 never evidence that a failed/partial current capture is complete.
 
-Foreign-package CONTENT is never captured. Foreign events instead publish sanitized
-PACKAGE_MISMATCH metadata (session, expected/observed package, timestamp and trigger),
-including when returning to EchoFlow itself. Unknown/malformed package metadata becomes
-null. This is a conservative context-invalidation signal, not proof of foreground from
-an arbitrary background event. currentSnapshot becomes null and historical complete
-data is explicitly not-current. ROOT_UNAVAILABLE remains distinct. A context revision
-rejects target captures already in flight when the transition is observed. Returning
-to the target permits fresh target snapshots. Diagnostics label historical metrics.
+Foreign-package CONTENT is never captured. Event package alone no longer proves
+foreground departure. TargetWindowPolicy consumes safe window IDs/types/active/focused
+flags and root package identity, not window titles or UI content. A unique usable
+target application context preserves the current repository during benign foreign
+notifications. Another active/focused application (including EchoFlow) publishes a
+sanitized PACKAGE_MISMATCH with observedPackage null; no foreign identity is retained
+by teaching. Uncertain/missing/ambiguous metadata publishes WINDOW_UNAVAILABLE. Both
+invalidate current teaching context and pending correlation; confirmed departure also
+increments the observation revision. Historical successful snapshots never become
+current by implication. Only a new complete target capture restores recording.
+
+The service prefers the active target root when window metadata agrees. If the active
+root belongs to an IME/accessibility overlay, it may select the unique focused target
+APPLICATION window instead. Background targets behind another foreground app are
+rejected. Unclassified system windows and multi-window ambiguity fail closed. At most
+32 windows are examined. Only active/focused application roots are package-probed;
+foreign roots are never passed to the walker or read for text/children/description.
+All handles are released in the synchronous scope, even on failure. API 33+ identity
+probes request no node prefetch; older APIs use their available root getter. The node
+adapter's close is idempotent so service-scope and walker cleanup can safely overlap.
+This is a single-target selector, not a multi-app collector. Window probing has extra
+synchronous IPC cost not included in walker metrics and needs device measurement.
+See [Android window types, focus and active-window semantics](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo).
 
 The coalescer owns one pending metadata request and one cancellable timer. The first
 event captures promptly; events within 300 ms replace pending metadata without moving
 the due time. One trailing capture samples the current tree. WINDOW_STATE_CHANGED
 preempts ordinary content work immediately. Stop/restart cancels timers; session UUID,
 timer ticket and context revision guard callbacks already dequeued. No event/node
-objects are queued and no sleep occurs. Foreign transitions cancel pending work.
+objects are queued and no sleep occurs. Confirmed/uncertain context loss cancels pending work; benign foreign noise does not.
 
 Protective defaults are 2,000 nodes, 4,000 child fetches, depth 24 and a 500 ms
 cooperative deadline. Limits are not pruning substitutes: pruning follows collection
@@ -170,8 +185,7 @@ duplicates require the same structural target and identical platform event times
 within 100 ms; real rapid clicks with different timestamps remain distinct.
 
 At most 200 logical actions (configurable); overflow stops with ACTION_LIMIT_REACHED.
-Returned trace/action/anchor collections are defensive immutable copies. Only the latest
-diagnostic enum is retained. Resource/class/path/bounds are evidence, not durable replay
+Returned trace/action/anchor collections are defensive immutable copies. The latest diagnostic enum and fixed saturating counters are retained, with no event history. Resource/class/path/bounds are evidence, not durable replay
 selectors. Snapshot-local IDs never become persistent selectors.
 
 The service never reads event.text or source text/contentDescription for teaching.
@@ -179,3 +193,59 @@ Password-classified source/event/canonical target input is omitted. Even ordinar
 is not copied: target text/description/siblings and signature label anchors are absent;
 SET_TEXT uses only the constant [REDACTED]. Existing canonical snapshots can still
 contain ordinary visible text locally. No raw trees or traces are persisted or sent.
+
+
+## Teaching interaction correlation
+
+TeachingInteractionCorrelator is pure Kotlin, owned by RecordingSessionController.
+It has no Android references, persistence, network calls or dispatch. Focus/selection
+remain non-actions: the service now copies their TARGET-only structural sources and
+requests a canonical coalesced snapshot. No event/source text or description is read.
+TeachingSourcePolicy rejects foreign and sensitive source inspection before the getter.
+
+Click state: EMPTY -> PENDING -> accepted, ambiguous, timed out or cancelled. There is
+one pending null-source click and at most two recent structural focus/selection signals.
+Overflow poisons the overlap window rather than evicting competing evidence. The direct
+sourced-click path is preferred. A pending click requires a complete current before
+snapshot; candidates on either side must be within **400 ms** (configurable, maximum
+500 ms) in AccessibilityEvent.eventTime/notificationTime, with bounded receipt lifetime.
+Unique resolution uses the original bounded before structure, never a later tree as a
+fabricated before. The node must be visible, enabled, non-sensitive and clickable or
+editable. Different candidates, ambiguous/unresolved nearby signals, additional distinct
+clicks, context loss or session changes fail closed. The whole window closes before
+acceptance so later competition can veto it. A single service timer rechecks window
+context before polling; callbacks more than one additional window late time out. Timers
+hold no event, snapshot or platform handle; Stop/restart clears the correlator so old
+work cannot publish. Direct/correlated clicks use the same duplicate suppression.
+
+Editing state: EMPTY -> ACTIVE unique editable focus/selection episode -> changed
+snapshot evidence or invalidation. A complete initial target snapshot supplies the
+baseline; each later complete snapshot must uniquely resolve the same structural
+identity. Snapshot-local nodeId is not identity. The episode expires after **2,000 ms**
+without focus/change evidence and has a **10,000 ms** maximum, both configurable. A
+changed state alone without this episode never creates an action. Null text is unknown,
+not empty. Incomplete, sensitive, ambiguous, departed or stale-session evidence clears
+the episode. No focus/selection signal means no fallback.
+
+Each teaching Start generates a random 256-bit key. HMAC-SHA-256 fingerprints ordinary
+editable node.text transiently from the canonical snapshot; only the digest, structural
+metadata, snapshot IDs and label-free signatures survive the callback. Password/input-
+type guards run before any fingerprint. Temporary UTF-8 bytes are cleared; the key is
+cleared on close. No fingerprint/key enters traces, UI, diagnostics, serialization or
+logs. This does not claim secure JVM memory erasure or detect mislabeled credentials.
+
+Changed editable state produces SET_TEXT with [REDACTED], real before and after
+structural signatures. It shares the existing 600 ms quiet / 2,000 ms maximum text
+burst path with direct text events. A direct event suppresses the next matching
+fallback update. Conversely, direct text notifications for a state already covered
+by fallback in the current editing episode are coalesced even after the burst flush;
+if they signify new input, the next changed complete snapshot supplies that evidence.
+This avoids duplicating direct and fallback signals without inspecting event.text.
+
+Diagnostics add fixed focus/selection source/resolution counts, click pending/correlated/
+ambiguous/timeout/cancelled counts, editable episode/change/fallback/overlap/sensitive
+counts, and foreign-context/window-recovery counts. Existing action pipelines describe
+the direct path: OMIT_SOURCE can coexist with a later correlated click acceptance.
+Correlation acceptance/coalescing counters report the final fallback path separately.
+CONTEXT_LOSSES counts unavailable episodes; window classification/recovery counters
+count metadata observations, not physical transitions or keyboard invocations.

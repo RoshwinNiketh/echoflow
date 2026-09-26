@@ -43,12 +43,13 @@ These are not Samsung T-tests. Their IDs cannot replace or redefine T1–T14.
 | F3 | Selector stability across navigation/relaunch | NOT TESTED | None |
 | F4 | Null/inaccessible/custom view behaviour | NOT TESTED | None |
 | F5 | Pruned tree size and traversal latency | INITIAL MEASUREMENTS (user-reported) | Exact samples and missing device/version context in PROJECT_STATUS.md; not a representative benchmark |
-| F6 | Event capture fidelity | NOT TESTED | None |
+| F6 | Event capture fidelity | UNRESOLVED (user-reported findings; not passed) | Chrome delivered clicks with null source; text-change stream was zero in reported omnibox trial; focus/selection/content signals and foreign/context churn observed. Correlation changes still need physical validation; PROJECT_STATUS.md |
 | F7 | Screen-signature repeatability | NOT TESTED | None |
 | F8 | Credential detector unit/integration checks | NOT TESTED | None |
 | F9 | JVM contract serialization, strict parsing, schema versions | PASSED (JVM only) | ContractSerializationTest: 18 tests, including trace v2/SCROLL_UNKNOWN; 0 failures/errors; app/build/test-results/testDebugUnitTest/TEST-com.echoflow.ContractSerializationTest.xml |
 | F10 | Snapshot policies, 1,200-node traversal, package transitions, bounded coalescing, session invalidation and immutable publication | PASSED (JVM only) | SnapshotEngineTest: 43 tests; CaptureCoalescerTest: 9 tests; 0 failures/errors/skips; app/build/test-results/testDebugUnitTest/TEST-com.echoflow.accessibility.*.xml |
-| F11 | Teaching state, resolution, privacy, before/after, coalescing and bounds | PASSED (JVM only) | TeachingRecorderTest: 43 tests, 0 failures/errors/skips; app/build/test-results/testDebugUnitTest/TEST-com.echoflow.recording.TeachingRecorderTest.xml; not F6 device evidence |
+| F11 | Teaching state, resolution, privacy, before/after, coalescing and bounds | PASSED (JVM only) | TeachingRecorderTest: 64 tests, 0 failures/errors/skips; app/build/test-results/testDebugUnitTest/TEST-com.echoflow.recording.TeachingRecorderTest.xml; not F6 device evidence |
+| F12 | Bounded teaching correlation, editable fingerprints, direct/fallback overlap, context/window selection and source inspection gates | PASSED (JVM only) | TeachingCorrelationTest: 55; TargetWindowPolicyTest: 17; zero failures/errors/skips; testDebugUnitTest XML reports. Not F6 device validation. |
 
 For runtime evidence record date, commit, device/OS, app/version, scenario, attempts,
 expected/observed result and redacted evidence. Owners are unassigned until explicitly

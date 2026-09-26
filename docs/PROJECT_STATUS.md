@@ -5,7 +5,7 @@ Bootstrap date: 2026-09-26. Samsung PRISM Theme 3: teachable voice automation fo
 Implemented: single app module, session controls and metrics UI, canonical bounded
 accessibility snapshot engine with service integration, domain contracts, strict AI
 JSON parsing, AiProvider interface, non-networking Gemini stub, memory-only teaching
-recorder with safe developer summaries, memory-only event diagnostics, and JVM tests.
+recorder with safe developer summaries, memory-only diagnostics and correlation, and JVM tests.
 
 Not implemented: persistence, synthesis, intent matching,
 replay, safety enforcement, speech, real AI calls, local model, cross-app automation.
@@ -138,14 +138,16 @@ Results: app/build/test-results/testDebugUnitTest/TEST-*.xml and
 app/build/reports/lint-results-debug.txt. No recorder instrumentation/device tests were
 run by the agent. F6 remains NOT TESTED; use the developer protocol in README.md.
 
-## Teaching event diagnostics (2026-09-27)
+## Prior teaching event diagnostics milestone (2026-09-27)
+
+The following describes the diagnostics-only baseline; the correlation milestone below supersedes its event/context policy.
 
 The project owner reports physical teaching trials on `com.application.zomato` and
 `com.android.chrome`: scrolling produced SCROLL_UNKNOWN, while obvious taps and
 ordinary text entry were absent from the trace. Whether those notifications were
 not delivered or rejected by recorder gates remains unresolved. No device/app
 versions, repetitions or diagnostic counter readings were provided. F6 is not
-passed; its prescribed validation remains outstanding. T1–T14 remain NOT TESTED.
+passed; its prescribed validation remains outstanding. T1â€“T14 remain NOT TESTED.
 
 Added fixed, saturating Long counters for received click/text/scroll/focus/selection/
 window-state/window-content events. Each action type has an independent pipeline:
@@ -173,3 +175,47 @@ passed. All **134 JVM tests** passed (64 teaching including 21 new diagnostics t
 Android lint reports no issues found. No new device testing was performed by the
 agent. Next: repeat target-app tap/text/scroll trials and compare raw delivery with
 per-type omission gates before considering any policy or fallback changes.
+
+
+## Teaching event correlation (2026-09-27)
+
+New owner-reported Chrome evidence (not measurements run by the agent): target
+VIEW_CLICKED events arrived with SOURCE_PRESENT=0, SOURCE_MISSING>0, before sometimes
+available, RESOLVED=0 and ACCEPTED=0. In the reported omnibox typing/navigation trial,
+VIEW_TEXT_CHANGED=0, VIEW_FOCUSED=7, VIEW_SELECTED=5, WINDOW_CONTENT_CHANGED=138,
+VIEW_CLICKED=3 and VIEW_SCROLLED=28. Context counts were target=108, own=37, foreign=47,
+context-loss episodes=8. Scroll pipeline: target=17, source present=17, before available=4,
+before unavailable=13, resolved=4, accepted=4. This establishes missing click sources and
+no usable text-change stream for that trial, not for all Chrome interactions. Device,
+OS/app versions and repeatability remain unspecified. Earlier Zomato/Chrome trials
+recorded SCROLL_UNKNOWN but omitted obvious taps/text. F6 is unresolved, not passed.
+
+Implemented a pure bounded TeachingInteractionCorrelator: one pending null-source
+click, two nearby structural focus/selection candidates, one editable fingerprint
+episode, no raw event history. Click correlation uses a configurable 400 ms event-time
+window and fails closed on competition or context/session loss. Text fallback requires
+unique editable focus plus changed content state across complete target snapshots.
+Fingerprints use a fresh per-teaching-session HMAC-SHA-256 key and never leave internal
+memory. Both paths share direct recorder bounds/coalescing and output only structural
+CLICK or redacted SET_TEXT evidence. SCROLL_UNKNOWN semantics remain unchanged.
+
+The service now structurally inspects target-only focus/selection sources and requests
+coalesced target snapshots for them. They remain non-actions. Safe window metadata
+classifies foreign notifications before teaching evidence is considered. Unique target
+application context survives benign noise; confirmed app departure publishes sanitized
+PACKAGE_MISMATCH; uncertainty publishes WINDOW_UNAVAILABLE. The service can recover
+one focused target application root behind IME/accessibility overlays. Foreign roots
+are package/ID-probed only, never traversed/read for UI contents; all handles remain
+synchronous/capture-scoped. No app-package whitelist, replay or dispatch was added.
+
+Final validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+passed with **206 JVM tests**, zero failures/errors/skips. All original 134 tests pass
+unchanged. Added TeachingCorrelationTest (55) and TargetWindowPolicyTest (17): 72 new
+tests covering direct paths, timing/competition, session/context invalidation, redacted
+text evidence and overlap, password guards, bounded coalescing, privacy, source gates,
+window selection and an action-limit regression. assembleDebug succeeded; lint reports
+no issues found. Searches of app/src/main for performAction( and dispatchGesture(
+found no matches. No commit or push was performed. No new physical-device validation
+was performed. Next: repeat the Chrome and Zomato scenarios, recording safe
+new source/correlation/fingerprint-change/context counters plus device/OS/app versions.
+Do not mark F6 or any Samsung test passed from JVM/build evidence.

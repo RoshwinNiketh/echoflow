@@ -11,6 +11,7 @@ class RecordingSessionController(
     private val limits: RecordingLimits = RecordingLimits(),
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val epochMs: () -> Long = System::currentTimeMillis,
+    private val correlationLimits: CorrelationLimits = CorrelationLimits(),
 ) : AutoCloseable {
     private var state = RecordingState.IDLE
     private var bound: AccessibilitySessionState.Active? = null
@@ -21,6 +22,7 @@ class RecordingSessionController(
     private var diagnostic: RecordingDiagnostic? = null
     private var counters = TeachingCounters()
     private var contextLost = false
+    private var correlator: TeachingInteractionCorrelator? = null
     private data class Key(val resourceId: String?, val className: String?, val bounds: NodeBounds, val path: List<Int>)
     private data class Pending(var action: RecordedAction, val key: Key, val startMs: Long, var lastMs: Long)
     private data class Awaiting(val actionId: String, val beforeSnapshotId: String, val revision: Long, val eventEpochMs: Long)
@@ -41,12 +43,14 @@ class RecordingSessionController(
         bound = active; traceId = UUID.randomUUID().toString(); startedAt = epochMs(); endedAt = null
         actions.clear(); pending = null; awaiting = null; lastClick = null; diagnostic = null
         counters = TeachingCounters(); contextLost = false
+        correlator?.close()
+        correlator = TeachingInteractionCorrelator(active.sessionId, active.targetPackage, correlationLimits, counters::correlation)
         state = if (currentSnapshot() != null) RecordingState.RECORDING else RecordingState.WAITING_FOR_TARGET_SNAPSHOT
         return true
     }
 
     @Synchronized fun stop() {
-        if (isTeaching()) { flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED }
+        if (isTeaching()) { correlator?.close(); correlator = null; flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED }
     }
 
     @Synchronized fun acceptsEvents(sessionId: String): Boolean {
@@ -78,13 +82,23 @@ class RecordingSessionController(
         fun count(counter: PipelineCounter) = counters.pipeline(event.trigger, counter)
         fun reject(counter: PipelineCounter, reason: RecordingDiagnostic, contextUnavailable: Boolean = false) {
             count(PipelineCounter.OMITTED); count(counter)
+            if (reason == RecordingDiagnostic.SENSITIVE_INPUT_OMITTED) correlator?.invalidate()
             if (contextUnavailable) unavailable(reason) else omit(reason)
         }
         if (event.packageName != active.targetPackage || event.packageName == ownPackage) {
             if (event.trigger in TeachingCounters.actionTriggers) {
                 count(PipelineCounter.FOREIGN_EVENTS); count(PipelineCounter.SOURCE_SKIPPED)
-                reject(PipelineCounter.OMIT_FOREIGN_EVENT, RecordingDiagnostic.FOREIGN_EVENT_OMITTED, true)
+                count(PipelineCounter.OMITTED); count(PipelineCounter.OMIT_FOREIGN_EVENT)
+                diagnostic = RecordingDiagnostic.FOREIGN_EVENT_OMITTED
+                // Service window metadata, not the package of this notification, governs context loss.
             }
+            return
+        }
+        pollCorrelation()
+        if (!isTeaching()) return
+        if (event.trigger == SnapshotTrigger.VIEW_FOCUSED || event.trigger == SnapshotTrigger.VIEW_SELECTED) {
+            val before = currentSnapshot()?.takeIf { it.capturedAtEpochMs <= event.receivedAtEpochMs }
+            correlator?.focus(event, before, sessions.revision(active) ?: return, nowMs())
             return
         }
         val actionType = when (event.trigger) {
@@ -111,6 +125,8 @@ class RecordingSessionController(
         }
         if (inspection.skipped) count(PipelineCounter.SOURCE_SKIPPED)
         if (inspection.readFailed) count(PipelineCounter.SOURCE_READ_FAILED)
+        if (actionType == ActionType.CLICK && inspection.present == false && !inspection.readFailed && !inspection.skipped)
+            counters.correlation(CorrelationCounter.NULL_SOURCE_CLICKS)
         val now = nowMs()
         flushExpired(now)
         val before = currentSnapshot()
@@ -124,7 +140,11 @@ class RecordingSessionController(
         val source = event.source
         if (source == null) {
             reject(if (inspection.packageMatched == false) PipelineCounter.OMIT_SOURCE_PACKAGE else PipelineCounter.OMIT_SOURCE,
-                RecordingDiagnostic.SOURCE_UNAVAILABLE); return
+                RecordingDiagnostic.SOURCE_UNAVAILABLE)
+            if (actionType == ActionType.CLICK && inspection.present == false && !inspection.readFailed && !inspection.skipped) {
+                correlator?.nullClick(event, before, sessions.revision(active) ?: return, now)
+            }
+            return
         }
         if (source.packageName != active.targetPackage) { reject(PipelineCounter.OMIT_SOURCE_PACKAGE, RecordingDiagnostic.FOREIGN_EVENT_OMITTED); return }
         if (source.sensitive) { reject(PipelineCounter.OMIT_SENSITIVE, RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
@@ -141,11 +161,24 @@ class RecordingSessionController(
         }
         if (SnapshotPrivacy.isSensitive(node.password, node.inputType)) { reject(PipelineCounter.OMIT_SENSITIVE, RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
         if (actionType == ActionType.SET_TEXT && !node.editable) { reject(PipelineCounter.OMIT_NOT_EDITABLE, RecordingDiagnostic.TEXT_TARGET_NOT_EDITABLE); return }
+        if (actionType == ActionType.SET_TEXT && correlator?.textAlreadyCovered(node, before, now) == true) {
+            count(PipelineCounter.DUPLICATE_OR_COALESCED); return
+        }
+        correlator?.direct(actionType, node)
+        appendEvidence(actionType, node, TeachingBefore.from(before), event.receivedAtEpochMs,
+            event.notificationTimeMs, now, count = ::count)
+    }
+
+    /** Direct and correlated evidence share limits, duplicate suppression and burst coalescing. */
+    private fun appendEvidence(actionType: ActionType, node: UiNodeDescriptor, before: TeachingBefore,
+        eventEpochMs: Long, notificationMs: Long, now: Long, after: ScreenSignature? = null,
+        count: (PipelineCounter) -> Unit) {
+        val active = bound ?: return
         val key = Key(node.viewIdResourceName, node.className, node.bounds, frozen(node.childIndexPath))
         val duplicate = lastClick
         // Only the identical platform timestamp and structural target qualify as an obvious duplicate.
         if (actionType == ActionType.CLICK && duplicate != null && duplicate.key == key &&
-            event.notificationTimeMs == duplicate.notificationTimeMs && now - duplicate.receivedMs in 0..limits.duplicateWindowMs) {
+            notificationMs == duplicate.notificationTimeMs && now - duplicate.receivedMs in 0..limits.duplicateWindowMs) {
             count(PipelineCounter.DUPLICATE_OR_COALESCED)
             diagnostic = RecordingDiagnostic.DUPLICATE_OMITTED; return
         }
@@ -153,8 +186,8 @@ class RecordingSessionController(
         if (previous != null && previous.key == key && previous.action.action == actionType) {
             count(PipelineCounter.DUPLICATE_OR_COALESCED)
             previous.lastMs = now
-            previous.action = previous.action.copy(screenAfter = null)
-            awaiting = Awaiting(previous.action.id, before.snapshotId, sessions.revision(active) ?: return, event.receivedAtEpochMs)
+            previous.action = previous.action.copy(screenAfter = after)
+            awaiting = if (after == null) Awaiting(previous.action.id, before.id, sessions.revision(active) ?: return, eventEpochMs) else null
             diagnostic = null
             return
         }
@@ -166,13 +199,13 @@ class RecordingSessionController(
             diagnostic = RecordingDiagnostic.ACTION_LIMIT_REACHED; stop(); return
         }
         count(PipelineCounter.ACCEPTED)
-        val recorded = RecordedAction(UUID.randomUUID().toString(), event.receivedAtEpochMs, actionType,
-            structuralNode(node), structuralSignature(before.screenSignature), redactedInput =
+        val recorded = RecordedAction(UUID.randomUUID().toString(), eventEpochMs, actionType,
+            structuralNode(node), structuralSignature(before.signature), screenAfter = after, redactedInput =
                 if (actionType == ActionType.SET_TEXT) "[REDACTED]" else null)
         if (actionType == ActionType.SET_TEXT || actionType == ActionType.SCROLL_UNKNOWN) pending = Pending(recorded, key, now, now)
         else actions.add(recorded)
-        lastClick = if (actionType == ActionType.CLICK) Duplicate(key, event.notificationTimeMs, now) else null
-        awaiting = Awaiting(recorded.id, before.snapshotId, sessions.revision(active) ?: return, event.receivedAtEpochMs)
+        lastClick = if (actionType == ActionType.CLICK) Duplicate(key, notificationMs, now) else null
+        awaiting = if (after == null) Awaiting(recorded.id, before.id, sessions.revision(active) ?: return, eventEpochMs) else null
         diagnostic = null
     }
 
@@ -200,7 +233,35 @@ class RecordingSessionController(
             }
             awaiting = null
         }
+        pollCorrelation()
+        if (isTeaching()) correlator?.snapshot(snapshot, sessions.revision(bound!!) ?: return, nowMs())?.let(::appendCorrelated)
         flushExpired(nowMs())
+    }
+
+    @Synchronized fun contextDiagnostic(counter: CorrelationCounter) {
+        invalidateSessionIfNeeded()
+        if (isTeaching()) counters.correlation(counter)
+    }
+    @Synchronized fun tick() { invalidateSessionIfNeeded(); pollCorrelation(); flushExpired(nowMs()) }
+    @Synchronized fun pendingCorrelationDelay(): Long? {
+        invalidateSessionIfNeeded()
+        return if (isTeaching()) correlator?.pendingDelay(nowMs()) else null
+    }
+    private fun pollCorrelation() {
+        if (!isTeaching()) return
+        val active = bound ?: return
+        correlator?.poll(currentSnapshot(), sessions.revision(active) ?: return, nowMs())?.let(::appendCorrelated)
+    }
+    private fun appendCorrelated(evidence: CorrelatedAction) {
+        if (!isTeaching() || currentSnapshot() == null) return
+        flushExpired(nowMs())
+        appendEvidence(evidence.type, evidence.node, evidence.before, evidence.epochMs, evidence.notificationMs,
+            nowMs(), evidence.after) { outcome ->
+            if (outcome == PipelineCounter.ACCEPTED) counters.correlation(
+                if (evidence.type == ActionType.CLICK) CorrelationCounter.CORRELATED_CLICK_ACCEPTED else CorrelationCounter.FALLBACK_TEXT_ACCEPTED)
+            if (outcome == PipelineCounter.DUPLICATE_OR_COALESCED) counters.correlation(
+                if (evidence.type == ActionType.CLICK) CorrelationCounter.CORRELATED_CLICK_DUPLICATE else CorrelationCounter.FALLBACK_TEXT_COALESCED)
+        }
     }
 
     private fun isTeaching() = state == RecordingState.RECORDING || state == RecordingState.WAITING_FOR_TARGET_SNAPSHOT
@@ -220,7 +281,7 @@ class RecordingSessionController(
     }
     private fun flushPending() { pending?.let { actions.add(it.action) }; pending = null }
     private fun omit(reason: RecordingDiagnostic) { flushPending(); awaiting = null; lastClick = null; diagnostic = reason }
-    private fun unavailable(reason: RecordingDiagnostic) { omit(reason); state = RecordingState.WAITING_FOR_TARGET_SNAPSHOT }
+    private fun unavailable(reason: RecordingDiagnostic) { correlator?.invalidate(); omit(reason); state = RecordingState.WAITING_FOR_TARGET_SNAPSHOT }
     private fun invalidateSessionIfNeeded() {
         val active = bound ?: return
         if (isTeaching() && !sessions.isCurrent(active)) { stop(); diagnostic = RecordingDiagnostic.OBSERVATION_CHANGED }
