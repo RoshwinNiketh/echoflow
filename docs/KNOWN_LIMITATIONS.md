@@ -296,3 +296,22 @@ without an ID can be marked generic; a clickable LinearLayout with an ID remains
 clickable control. Unknown custom subclasses cannot reliably be classified from class
 name alone. Resource-ID presence does not prove stability; no ID words are interpreted.
 Geometry and roles are diagnostic evidence, not semantic identity or durable selectors.
+
+
+## Context-reason diagnostics are observational
+
+Two new owner-reported Zomato trials ended CONTEXT_LOST before TOUCH_DOWN, after two
+and three overlay installations respectively. No dispatch was attempted. The fixed
+last-reason and phase/trigger counters can identify which generic target-window policy
+branch led to a future failure, but do not by themselves prove that the accessibility
+overlay caused it. Repeated synchronous target-window probes may update the last
+reason after earlier events; the UI retains no sequence or package/window identifiers.
+A null matched window kind is displayed as NOT_FOUND, which also covers cases where
+active target ownership was already authoritative without enumerating that window.
+
+No foreign tree, package name, window ID, raw platform exception text, labels or
+node content enters these diagnostics. A policy reason describes available metadata
+and retains the existing fail-closed CURRENT/UNCERTAIN/DEPARTED result. There is no
+new recovery path, grace interval or overlay install. The one previously observed
+successful Search forwarding tap does not establish reliability across attempts.
+F6 remains NOT PASSED and T1-T14 remain NOT TESTED.

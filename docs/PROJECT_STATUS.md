@@ -475,3 +475,49 @@ was extended only for the four approved diagnostic fields. `:app:testDebugUnitTe
 build required an ignored workspace Android user directory and Kotlin's non-daemon
 fallback under sandbox restrictions; no project build settings were changed. No
 commit, push or additional physical validation was performed.
+
+
+## Overlay context reasons after two pre-touch Zomato failures
+
+The owner reports two consecutive physical Zomato attempts that failed before input.
+Trial A ended CONTEXT_LOST after OVERLAY_ARMED=2, OVERLAY_REARM_WAIT=2,
+OVERLAY_REMOVED_FOR_TRANSIENT_CONTEXT=2 and OVERLAY_INSTALL_COUNT=2; TOUCH_DOWN=0
+and GESTURE_DISPATCH_ATTEMPTED=0. Trial B ended CONTEXT_LOST after
+OVERLAY_ARMED=3, OVERLAY_REARM_WAIT=2, OVERLAY_REMOVED_FOR_TRANSIENT_CONTEXT=2
+and OVERLAY_INSTALL_COUNT=3; TOUCH_DOWN=0 and GESTURE_DISPATCH_ATTEMPTED=0.
+Neither proxy forwarding nor ambiguous-point resolution was reached in these trials.
+They do not reverse the earlier isolated successful Search forwarding observation,
+but they show that overlay stability/repeatability remains unresolved. The cause of
+CONTEXT_LOST is not established by those aggregate counters.
+
+TargetWindowDecision now carries a generic reason and safe active-root ownership/
+matched-window-kind category. The unchanged policy branches distinguish active target
+root, verified cached recovery, no/invalid/unknown active root, unmatched active
+window, missing cache/window/recovered root, wrong recovered ownership, inactive
+application metadata, excessive window enumeration, sanitized platform exception,
+session mismatch and confirmed foreign application. None stores a foreign package,
+window ID, UI content or exception message in the proxy diagnostic projection.
+
+The existing debug proxy section shows the last context phase, CURRENT/UNCERTAIN/
+DEPARTED, reason, TARGET/OTHER/UNKNOWN owner, APPLICATION/INPUT_METHOD/
+ACCESSIBILITY_OVERLAY/OTHER/NOT_FOUND window kind, and fixed trigger category.
+Fixed saturated counters aggregate broad reason groups and context-loss evaluations
+by WAITING_FOR_TARGET, WAITING_FOR_TARGET_STABILITY, ARMED,
+WAITING_FOR_DISPATCH_SETTLE, DISPATCHING and WAITING_AFTER. Diagnostics reset on a
+new arm, retain only the last observation and have no event history or persistence.
+They are observational: target policy, 400 ms stability, 80 ms dispatch settle,
+three-install bound, gesture path, resolver, recorder and zero RecordedAction behavior
+are unchanged.
+
+Next physical run: capture the Last context line immediately after a pre-touch
+failure, including phase/reason/owner/window kind/trigger, with device/OS/app version,
+date and repetitions. Do not change lifecycle rules from the current evidence alone.
+F6 remains NOT PASSED; Samsung T1-T14 remain NOT TESTED.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+completed successfully using cached dependencies and the in-process Kotlin compiler.
+**423 JVM tests** passed with zero failures/errors/skips: all existing 402 plus
+21 new context-reason/phase/trigger/privacy tests. Two existing decision-equality
+fixtures were updated to include the new safe metadata fields; their context
+expectations remain unchanged. Debug assembly passed and lint found no issues.
+No device run, commit or push was performed for this diagnostic change.

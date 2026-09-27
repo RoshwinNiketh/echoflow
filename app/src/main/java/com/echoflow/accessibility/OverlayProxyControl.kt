@@ -14,7 +14,7 @@ internal object ProxyOverlayStyle {
 }
 
 /** Process-only command/diagnostic bridge. Only the service registers a handler; never an Activity. */
-object OverlayProxyControl {
+internal object OverlayProxyControl {
     private var handler: ((Boolean) -> Unit)? = null
     private var latest = ProxyDiagnostics(false, false, ProxyStatus.IDLE, emptyMap(), null, null, null, null)
     @Synchronized internal fun attach(value: (Boolean) -> Unit) { handler = value }

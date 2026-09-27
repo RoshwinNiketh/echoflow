@@ -67,11 +67,14 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         override fun reserveRecorder() = recorder.reserveDiagnosticProxy()
         override fun releaseRecorder() = recorder.releaseDiagnosticProxy()
         override fun evidence(session: AccessibilitySessionState.Active): ProxyTargetEvidence {
-            if (!sessions.isCurrent(session)) return ProxyTargetEvidence(TargetContext.UNCERTAIN, null)
-            var context = TargetContext.UNCERTAIN
+            if (!sessions.isCurrent(session)) return ProxyTargetEvidence(TargetContext.UNCERTAIN, null,
+                TargetContextDiagnostic.from(TargetWindowDecision(TargetContext.UNCERTAIN,
+                    reason = TargetContextReason.UNCERTAIN_SESSION_MISMATCH), SnapshotTrigger.MANUAL_REQUEST))
+            var decision = TargetWindowDecision(TargetContext.UNCERTAIN,
+                reason = TargetContextReason.UNCERTAIN_SESSION_MISMATCH)
             var snapshot: AccessibilitySnapshot? = null
-            withTargetWindow(session.targetPackage) { decision, _ ->
-                context = decision.context
+            withTargetWindow(session.targetPackage) { evaluated, _ ->
+                decision = evaluated
                 if (decision.context == TargetContext.CURRENT) {
                     val result = sessions.repository.read().latestResult
                     if (result?.status == CaptureStatus.SUCCESS) snapshot = result.snapshot?.takeIf {
@@ -80,7 +83,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            return ProxyTargetEvidence(context, snapshot)
+            return ProxyTargetEvidence(decision.context, snapshot, TargetContextDiagnostic.from(decision, SnapshotTrigger.MANUAL_REQUEST))
         }
         @SuppressLint("ClickableViewAccessibility") // Input proxy hidden from accessibility; semantic view clicks are intentionally forbidden.
         override fun addOverlay() {
@@ -190,6 +193,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
             if (decision.context != TargetContext.CURRENT) {
                 loseContext(request.session, decision, request.trigger)
             } else {
+                tapProxy?.recordContext(TargetContextDiagnostic.from(decision, request.trigger))
                 if (decision.recovered) recorder.contextDiagnostic(CorrelationCounter.TARGET_WINDOW_RECOVERED)
                 val result = engine.capture(request.session.targetPackage, request.trigger, request.windowClassName,
                     request.session, request.revision) { root }
@@ -204,6 +208,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         if (active != null && recorder.acceptsEvents(active.sessionId) && recorder.pendingCorrelationDelay() != null) {
             withTargetWindow(active.targetPackage) { decision, _ ->
                 if (decision.context == TargetContext.CURRENT) {
+                    tapProxy?.recordContext(TargetContextDiagnostic.from(decision, SnapshotTrigger.MANUAL_REQUEST))
                     if (recorder.needsContextRecovery()) coalescer.onEvent(active, SnapshotTrigger.MANUAL_REQUEST, windowClass)
                     recorder.tick()
                 }
@@ -236,6 +241,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         // Confirm context before any event can authorize teaching evidence from the repository.
         var context = TargetContext.UNCERTAIN
         withTargetWindow(active.targetPackage) { decision, _ ->
+            if (decision.context == TargetContext.CURRENT) tapProxy?.recordContext(TargetContextDiagnostic.from(decision, trigger))
             context = decision.context
             if (context != TargetContext.CURRENT) loseContext(active, decision, trigger)
             else {
@@ -290,7 +296,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
             sessions.packageMismatch(active, null, trigger, System.currentTimeMillis())
         else CaptureResult(CaptureStatus.WINDOW_UNAVAILABLE).also { sessions.publish(active, it) }
         recorder.onCapture(result)
-        tapProxy?.contextChanged(decision.context)
+        tapProxy?.contextChanged(decision.context, TargetContextDiagnostic.from(decision, trigger))
     }
 
     /** All roots/windows stay in this synchronous scope. Foreign roots get package/ID reads only. */
@@ -301,7 +307,8 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         fun inspect(): TargetWindowDecision {
             val observation = sessions.state() as? AccessibilitySessionState.Active
             targetWindows.bind(observation?.sessionId, observation?.targetPackage)
-            if (observation?.targetPackage != target) return TargetWindowDecision(TargetContext.UNCERTAIN)
+            if (observation?.targetPackage != target) return TargetWindowDecision(TargetContext.UNCERTAIN,
+                reason = TargetContextReason.UNCERTAIN_SESSION_MISMATCH)
             val active = (if (Build.VERSION.SDK_INT >= 33) getRootInActiveWindow(0) else rootInActiveWindow)?.also(roots::add)
             fun identity(root: AccessibilityNodeInfo?): ActiveRootMetadata? {
                 if (root == null) return null
@@ -318,7 +325,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
                 return TargetWindowPolicy.select(activeIdentity, emptyList())
             }
             windowHandles = windows
-            if (windowHandles.size > 32) return TargetWindowDecision(TargetContext.UNCERTAIN)
+            if (windowHandles.size > 32) return TargetWindowPolicy.tooManyWindows(activeIdentity?.owner ?: WindowPackage.UNKNOWN)
             val metadata = windowHandles.map { window ->
                 val kind = when (window.type) {
                     AccessibilityWindowInfo.TYPE_APPLICATION -> WindowKind.APPLICATION
@@ -342,7 +349,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         try {
             val decision = try { inspect() } catch (_: RuntimeException) {
                 // Never retain platform exception messages, which may contain application data.
-                TargetWindowDecision(TargetContext.UNCERTAIN)
+                TargetWindowPolicy.platformException()
             }
             consume(decision, if (decision.context == TargetContext.CURRENT) selected else null)
         } finally {

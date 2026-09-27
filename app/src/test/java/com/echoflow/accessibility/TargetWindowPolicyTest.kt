@@ -13,7 +13,7 @@ class TargetWindowPolicyTest {
     private val activeOther = ActiveRootMetadata(3, WindowPackage.OTHER)
 
     @Test fun activeTargetRootPreferred() {
-        assertEquals(TargetWindowDecision(TargetContext.CURRENT, 1), TargetWindowPolicy.select(activeTarget, listOf(target)))
+        assertEquals(TargetWindowDecision(TargetContext.CURRENT, 1, activeOwner = WindowPackage.TARGET), TargetWindowPolicy.select(activeTarget, listOf(target)))
     }
     @Test fun backgroundOtherApplicationCannotOverrideActiveTarget() {
         assertEquals(TargetContext.CURRENT, TargetWindowPolicy.select(activeTarget,
@@ -38,7 +38,7 @@ class TargetWindowPolicyTest {
     @Test fun imeRecoversOnlyVerifiedCachedWindowEvenIfFocusFlagsHaveMoved() {
         val windows = listOf(target.copy(active = false, focused = false), ime, other)
         assertEquals(1, TargetWindowPolicy.recoveryWindowId(activeIme, windows, 1))
-        assertEquals(TargetWindowDecision(TargetContext.CURRENT, 1, true), TargetWindowPolicy.select(activeIme, windows, 1, activeTarget))
+        assertEquals(TargetWindowDecision(TargetContext.CURRENT, 1, true, activeOwner = WindowPackage.OTHER, activeWindowKind = WindowKind.INPUT_METHOD), TargetWindowPolicy.select(activeIme, windows, 1, activeTarget))
     }
     @Test fun accessibilityOverlayCanRecoverCachedTarget() {
         assertEquals(TargetContext.CURRENT, TargetWindowPolicy.select(activeIme,

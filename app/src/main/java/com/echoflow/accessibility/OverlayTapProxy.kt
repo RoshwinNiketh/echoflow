@@ -14,10 +14,21 @@ enum class ProxyCounter { OVERLAY_ARM_ATTEMPTS, OVERLAY_ARMED, OVERLAY_ADD_FAILE
     TARGET_STABILITY_CANCELLED, TARGET_STABILITY_CONFIRMED, OVERLAY_REARM_WAIT,
     OVERLAY_REMOVED_FOR_TRANSIENT_CONTEXT, OVERLAY_INSTALL_COUNT, TARGET_UNSTABLE, CONTEXT_LOST_DURING_TAP,
     DISPATCH_SETTLE_STARTED, DISPATCH_SETTLE_COMPLETED, CONTEXT_LOST_BEFORE_DISPATCH,
-    GESTURE_COMPLETED_NO_OBSERVED_CHANGE, GESTURE_COMPLETED_WITH_OBSERVED_CHANGE }
-data class ProxyDiagnostics(val armed: Boolean, val busy: Boolean, val status: ProxyStatus,
+    GESTURE_COMPLETED_NO_OBSERVED_CHANGE, GESTURE_COMPLETED_WITH_OBSERVED_CHANGE,
+    CONTEXT_CURRENT_ACTIVE_TARGET, CONTEXT_CURRENT_RECOVERED,
+    CONTEXT_UNCERTAIN_NO_ROOT, CONTEXT_UNCERTAIN_OVERLAY_RECOVERY_FAILED,
+    CONTEXT_DEPARTED_APPLICATION }
+enum class ProxyContextPhase { WAITING_FOR_TARGET, WAITING_FOR_TARGET_STABILITY, ARMED,
+    WAITING_FOR_DISPATCH_SETTLE, DISPATCHING, WAITING_AFTER }
+internal data class ProxyContextObservation(val phase: ProxyContextPhase, val context: TargetContext,
+    val reason: TargetContextReason, val activeOwner: WindowPackage,
+    val activeWindowKind: WindowKind?, val trigger: SnapshotTrigger)
+
+internal data class ProxyDiagnostics(val armed: Boolean, val busy: Boolean, val status: ProxyStatus,
     val counters: Map<ProxyCounter, Long>, val candidate: ProxyCandidate?, val beforeId: String?,
-    val afterId: String?, val comparison: ProxyComparison?, val ambiguity: ProxyAmbiguityDiagnostics? = null) {
+    val afterId: String?, val comparison: ProxyComparison?, val ambiguity: ProxyAmbiguityDiagnostics? = null,
+    val lastContext: ProxyContextObservation? = null,
+    val contextLossByPhase: Map<ProxyContextPhase, Long> = emptyMap()) {
     fun display(): String = buildString {
         append("armed=$armed busy=$busy status=$status\n")
         append(counters.entries.chunked(2).joinToString("\n") { row -> row.joinToString("  ") { "${it.key}=${it.value}" } })
@@ -25,13 +36,20 @@ data class ProxyDiagnostics(val armed: Boolean, val busy: Boolean, val status: P
         append("\nbefore=${beforeId != null} after=${afterId != null}")
         comparison?.let { append("\nscreenChanged=${it.screenChanged} uniqueFocusedAppeared=${it.uniqueFocusedAfter}" +
             " uniqueEditableFocusedAppeared=${it.uniqueEditableFocusedAfter} newEditableAfter=${it.newEditableAfter} treeChanged=${it.treeChanged} observedEffect=${it.observedEffect}") }
+        lastContext?.let {
+            append("\nLast context: phase=${it.phase} context=${it.context} reason=${it.reason}")
+            append(" activeOwner=${it.activeOwner} activeWindowKind=${it.activeWindowKind ?: "NOT_FOUND"} trigger=${it.trigger}")
+        }
+        if (contextLossByPhase.isNotEmpty()) append("\nContext loss by phase: " +
+            contextLossByPhase.entries.joinToString { "${it.key}=${it.value}" })
         ambiguity?.let { append("\n" + it.display()) }
         candidate?.let { append("\nresourceId=${it.resourceId ?: "NONE"} class=${it.className ?: "NONE"} clickable=${it.clickable} editable=${it.editable}") }
     }
 }
 internal enum class ProxyTouch { DOWN, MOVE, UP, CANCEL, MULTI, OTHER }
 internal fun interface ProxyGesture { fun dispatch(done: (Boolean) -> Unit): Boolean }
-internal data class ProxyTargetEvidence(val context: TargetContext, val snapshot: AccessibilitySnapshot?)
+internal data class ProxyTargetEvidence(val context: TargetContext, val snapshot: AccessibilitySnapshot?,
+    val diagnostic: TargetContextDiagnostic? = null)
 internal interface OverlayProxyPort {
     fun supported(): Boolean
     fun observation(): AccessibilitySessionState.Active?
@@ -81,9 +99,42 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     private var candidate: ProxyCandidate? = null
     private var ambiguity: ProxyAmbiguityDiagnostics? = null
     private var counters = LongArray(ProxyCounter.entries.size)
+    private var lastContext: ProxyContextObservation? = null
+    private var contextLossCounts = LongArray(ProxyContextPhase.entries.size)
     fun view() = ProxyDiagnostics(status == ProxyStatus.ARMED, busy, status,
-        Collections.unmodifiableMap(ProxyCounter.entries.associateWith { counters[it.ordinal] }), candidate, beforeId, afterId, comparison, ambiguity)
+        Collections.unmodifiableMap(ProxyCounter.entries.associateWith { counters[it.ordinal] }), candidate, beforeId, afterId, comparison, ambiguity, lastContext,
+        Collections.unmodifiableMap(ProxyContextPhase.entries.associateWith { contextLossCounts[it.ordinal] }))
     private fun emit() = publish(view())
+    private fun phase() = when (status) {
+        ProxyStatus.WAITING_FOR_TARGET -> ProxyContextPhase.WAITING_FOR_TARGET
+        ProxyStatus.WAITING_FOR_TARGET_STABILITY -> ProxyContextPhase.WAITING_FOR_TARGET_STABILITY
+        ProxyStatus.ARMED -> ProxyContextPhase.ARMED
+        ProxyStatus.WAITING_FOR_DISPATCH_SETTLE -> ProxyContextPhase.WAITING_FOR_DISPATCH_SETTLE
+        ProxyStatus.DISPATCHING -> ProxyContextPhase.DISPATCHING
+        ProxyStatus.WAITING_AFTER -> ProxyContextPhase.WAITING_AFTER
+        else -> null
+    }
+    /** Fixed categories only. Called before the lifecycle consumes an evaluated context. */
+    fun recordContext(diagnostic: TargetContextDiagnostic) {
+        if (!busy) return
+        val phase = phase() ?: return
+        lastContext = ProxyContextObservation(phase, diagnostic.context, diagnostic.reason,
+            diagnostic.activeOwner, diagnostic.activeWindowKind, diagnostic.trigger)
+        if (diagnostic.context != TargetContext.CURRENT && contextLossCounts[phase.ordinal] < Long.MAX_VALUE)
+            contextLossCounts[phase.ordinal]++
+        when (diagnostic.reason) {
+            TargetContextReason.CURRENT_ACTIVE_TARGET_ROOT -> count(ProxyCounter.CONTEXT_CURRENT_ACTIVE_TARGET)
+            TargetContextReason.CURRENT_RECOVERED_CACHED_TARGET -> count(ProxyCounter.CONTEXT_CURRENT_RECOVERED)
+            TargetContextReason.UNCERTAIN_NO_ACTIVE_ROOT -> count(ProxyCounter.CONTEXT_UNCERTAIN_NO_ROOT)
+            TargetContextReason.UNCERTAIN_OVERLAY_OR_IME_WITHOUT_CACHED_TARGET,
+            TargetContextReason.UNCERTAIN_CACHED_TARGET_WINDOW_NOT_FOUND,
+            TargetContextReason.UNCERTAIN_RECOVERED_ROOT_UNAVAILABLE,
+            TargetContextReason.UNCERTAIN_RECOVERED_ROOT_NOT_TARGET -> count(ProxyCounter.CONTEXT_UNCERTAIN_OVERLAY_RECOVERY_FAILED)
+            TargetContextReason.DEPARTED_ACTIVE_FOREIGN_APPLICATION -> count(ProxyCounter.CONTEXT_DEPARTED_APPLICATION)
+            else -> Unit
+        }
+        emit()
+    }
     private fun count(value: ProxyCounter) { if (counters[value.ordinal] < Long.MAX_VALUE) counters[value.ordinal]++ }
     private fun valid(snapshot: AccessibilitySnapshot?): AccessibilitySnapshot? = snapshot?.takeIf {
         !it.incomplete && it.sessionId == session?.sessionId && it.targetPackage == session?.targetPackage &&
@@ -91,6 +142,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     }
     private fun current(): AccessibilitySnapshot? = session?.takeIf { port.observation() == it }?.let {
         val evidence = port.evidence(it)
+        evidence.diagnostic?.let(::recordContext)
         if (evidence.context == TargetContext.CURRENT) valid(evidence.snapshot) else null
     }
     private fun cancelStability() {
@@ -115,7 +167,8 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     }
     fun arm() {
         if (busy || overlayAttempted) return
-        counters = LongArray(ProxyCounter.entries.size); candidate = null; ambiguity = null; beforeId = null; afterId = null; comparison = null
+        counters = LongArray(ProxyCounter.entries.size); lastContext = null
+        contextLossCounts = LongArray(ProxyContextPhase.entries.size); candidate = null; ambiguity = null; beforeId = null; afterId = null; comparison = null
         count(ProxyCounter.OVERLAY_ARM_ATTEMPTS)
         try {
             if (!port.supported()) { status = ProxyStatus.UNSUPPORTED; emit(); return }
@@ -130,9 +183,10 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
         } catch (_: RuntimeException) { stop(ProxyStatus.ERROR) }
     }
     /** Called on canonical captures/context notifications, never a polling loop. */
-    fun contextChanged(context: TargetContext) {
+    fun contextChanged(context: TargetContext, diagnostic: TargetContextDiagnostic? = null) {
         if (!busy) return
         try {
+            diagnostic?.let(::recordContext)
             if (port.observation() != session) { stop(ProxyStatus.CONTEXT_LOST); return }
             if (now() >= deadline) { timeout(); return }
             if (context == TargetContext.CURRENT) { refresh(); return }
@@ -148,6 +202,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
             if (now() >= deadline) { timeout(); return }
             if (port.observation() != session) { stop(ProxyStatus.CONTEXT_LOST); return }
             val evidence = port.evidence(session!!)
+            evidence.diagnostic?.let(::recordContext)
             val snapshot = if (evidence.context == TargetContext.CURRENT) valid(evidence.snapshot) else null
             if (evidence.context == TargetContext.DEPARTED && targetAcquired) {
                 if (touchStarted) lostDuringTap() else stop(ProxyStatus.CONTEXT_LOST)
