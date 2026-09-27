@@ -4,14 +4,16 @@ package com.echoflow.accessibility
 data class ProxyCandidate(val targetPackage: String, val resourceId: String?, val className: String?,
     val clickable: Boolean, val editable: Boolean, val path: List<Int>)
 enum class ProxyResolution { UNIQUE, AMBIGUOUS, UNRESOLVED, SENSITIVE }
-data class ProxyPointResult(val outcome: ProxyResolution, val candidate: ProxyCandidate? = null)
+data class ProxyPointResult(val outcome: ProxyResolution, val candidate: ProxyCandidate? = null,
+    val ambiguity: ProxyAmbiguityDiagnostics? = null)
 
 internal fun UiNodeDescriptor.proxyIdentity() = ProxyCandidate(packageName, viewIdResourceName, className,
     clickable, editable, frozen(childIndexPath))
 
 /** Single-pass eligibility, deterministic ancestry selection; point arguments are never retained. */
 internal object ProxyPointResolver {
-    fun resolve(x: Float, y: Float, target: String, nodes: List<UiNodeDescriptor>): ProxyPointResult {
+    fun resolve(x: Float, y: Float, target: String, nodes: List<UiNodeDescriptor>,
+        inputFocus: Map<String, Boolean> = emptyMap()): ProxyPointResult {
         if (!x.isFinite() || !y.isFinite() || nodes.size > 5_000) return ProxyPointResult(ProxyResolution.UNRESOLVED)
         val containing = nodes.filter { n -> n.packageName == target && n.visibleToUser && n.enabled && n.bounds.let {
             x >= it.left && x < it.right && y >= it.top && y < it.bottom
@@ -26,7 +28,7 @@ internal object ProxyPointResolver {
             (other.childIndexPath.size < path.size && path.take(other.childIndexPath.size) == other.childIndexPath &&
                 bounds.left >= other.bounds.left && bounds.top >= other.bounds.top &&
                 bounds.right <= other.bounds.right && bounds.bottom <= other.bounds.bottom) }
-        return if (unique) ProxyPointResult(ProxyResolution.UNIQUE, deepest.proxyIdentity()) else ProxyPointResult(ProxyResolution.AMBIGUOUS)
+        return if (unique) ProxyPointResult(ProxyResolution.UNIQUE, deepest.proxyIdentity()) else ProxyPointResult(ProxyResolution.AMBIGUOUS, ambiguity = ambiguityDiagnostics(candidates, inputFocus))
     }
 }
 

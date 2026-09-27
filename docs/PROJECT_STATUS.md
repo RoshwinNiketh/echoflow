@@ -395,3 +395,56 @@ Added 22 tests (18 coordinator and four structural-effect tests); all original 3
 remain passing with proxy timing expectations adjusted for the settle interval. Debug
 assembly passes; lint reports no issues. Source checks show exactly one experimental
 dispatchGesture call and zero prohibited API matches. No commit or push was performed.
+
+
+## Single-control physical success and ambiguity diagnostics
+
+The owner reports one clean behavioral success on a physical Android API-36 device:
+a single Zomato Search tap was consumed by the overlay, forwarded once, and Search
+opened correctly. TOUCH_DOWN=1, TOUCH_UP=1, OVERLAY_REMOVED_BEFORE_DISPATCH=1,
+DISPATCH_SETTLE_STARTED=1, DISPATCH_SETTLE_COMPLETED=1,
+CONTEXT_LOST_BEFORE_DISPATCH=0, GESTURE_DISPATCH_ATTEMPTED=1,
+GESTURE_DISPATCH_ACCEPTED=1, GESTURE_COMPLETED=1, GESTURE_CANCELLED=0,
+AFTER_CAPTURE_REQUESTED=1, AFTER_CAPTURE_AVAILABLE=1, SCREEN_CHANGED=1,
+GESTURE_COMPLETED_WITH_OBSERVED_CHANGE=1, treeChanged=true and observedEffect=true.
+POINT_UNIQUE=0 and POINT_AMBIGUOUS=1: structural identification did not succeed.
+
+Overlay forwarding: PHYSICALLY VALIDATED FOR THIS SINGLE TESTED ZOMATO SEARCH
+INTERACTION, based on the owner's observed Search response and accompanying counters.
+Structural target identification: NOT YET VALIDATED. This supersedes the earlier lack
+of successful forwarding evidence only for this control/trial, not for other controls,
+apps or repeatability. Device model, OS build, Zomato version, test date and repeated
+success rate were not provided. F6 remains NOT PASSED; T1-T14 remain NOT TESTED.
+
+The diagnostic-only branch exp/overlay-ambiguity-diagnostics starts at parent commit
+8fda335b5b3d707accd600220337a624273579b4. An AMBIGUOUS resolver result now carries the
+full competing candidate count (within the existing 5,000-node input bound), truncation
+flag and at most five immutable structural projections. Ordering is depth, numeric
+lexicographic child path, nullable resource ID, class, structural flags and copied
+focus; exact ties retain canonical traversal order. Relations among retained entries
+are expressed by diagnostic ordinal and structural path, not geometry or semantics.
+
+The existing debug proxy section displays resource ID/class, clickable/editable/
+scrollable/focusable/focused flags, path/depth, action category and relations. Unknown
+focus metadata stays unknown. No coordinates, bounds, labels, descriptions, input,
+package names or snapshot-local node IDs are exported. Sensitive containing nodes
+still return SENSITIVE with no ambiguity payload. Paths, candidates and relation lists
+are immutable copies; the latest payload is memory-only and cleared with the existing
+candidate lifecycle. No event history or serialized schema is added.
+
+Resolution policy is unchanged: properly containing ancestor/descendant candidates
+may still yield UNIQUE; structurally related candidates that fail the existing bounds/
+uniqueness rules stay AMBIGUOUS and now expose their relationship. No first-candidate
+selection or semantic-equivalence inference is added. Overlay lifecycle, 400 ms gate,
+80 ms settle, three-install cap, target-context rules, gesture timing/construction,
+recorder reservation and after capture are unchanged. Ambiguous taps still forward
+once and generate zero RecordedAction. Next: inspect a fresh physical Search tap's
+candidate diagnostics before considering any resolver policy change.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+--offline --console=plain` passes with **385 JVM tests**, zero failures/errors/skips.
+All existing 368 tests remain unchanged and pass; 17 new ambiguity tests cover
+relations, ordering/truncation, privacy, immutability and unchanged one-shot forwarding
+with an unchanged serialized trace. Debug assembly passes; lint reports no issues.
+Source checks show exactly the existing experimental dispatchGesture path and zero
+prohibited API matches. No commit, push or agent-run device test was performed.

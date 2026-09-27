@@ -17,7 +17,7 @@ enum class ProxyCounter { OVERLAY_ARM_ATTEMPTS, OVERLAY_ARMED, OVERLAY_ADD_FAILE
     GESTURE_COMPLETED_NO_OBSERVED_CHANGE, GESTURE_COMPLETED_WITH_OBSERVED_CHANGE }
 data class ProxyDiagnostics(val armed: Boolean, val busy: Boolean, val status: ProxyStatus,
     val counters: Map<ProxyCounter, Long>, val candidate: ProxyCandidate?, val beforeId: String?,
-    val afterId: String?, val comparison: ProxyComparison?) {
+    val afterId: String?, val comparison: ProxyComparison?, val ambiguity: ProxyAmbiguityDiagnostics? = null) {
     fun display(): String = buildString {
         append("armed=$armed busy=$busy status=$status\n")
         append(counters.entries.chunked(2).joinToString("\n") { row -> row.joinToString("  ") { "${it.key}=${it.value}" } })
@@ -25,6 +25,7 @@ data class ProxyDiagnostics(val armed: Boolean, val busy: Boolean, val status: P
         append("\nbefore=${beforeId != null} after=${afterId != null}")
         comparison?.let { append("\nscreenChanged=${it.screenChanged} uniqueFocusedAppeared=${it.uniqueFocusedAfter}" +
             " uniqueEditableFocusedAppeared=${it.uniqueEditableFocusedAfter} newEditableAfter=${it.newEditableAfter} treeChanged=${it.treeChanged} observedEffect=${it.observedEffect}") }
+        ambiguity?.let { append("\n" + it.display()) }
         candidate?.let { append("\nresourceId=${it.resourceId ?: "NONE"} class=${it.className ?: "NONE"} clickable=${it.clickable} editable=${it.editable}") }
     }
 }
@@ -78,9 +79,10 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     private var afterId: String? = null
     private var comparison: ProxyComparison? = null
     private var candidate: ProxyCandidate? = null
+    private var ambiguity: ProxyAmbiguityDiagnostics? = null
     private var counters = LongArray(ProxyCounter.entries.size)
     fun view() = ProxyDiagnostics(status == ProxyStatus.ARMED, busy, status,
-        Collections.unmodifiableMap(ProxyCounter.entries.associateWith { counters[it.ordinal] }), candidate, beforeId, afterId, comparison)
+        Collections.unmodifiableMap(ProxyCounter.entries.associateWith { counters[it.ordinal] }), candidate, beforeId, afterId, comparison, ambiguity)
     private fun emit() = publish(view())
     private fun count(value: ProxyCounter) { if (counters[value.ordinal] < Long.MAX_VALUE) counters[value.ordinal]++ }
     private fun valid(snapshot: AccessibilitySnapshot?): AccessibilitySnapshot? = snapshot?.takeIf {
@@ -102,7 +104,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
             count(ProxyCounter.OVERLAY_REMOVED_FOR_TRANSIENT_CONTEXT)
             count(ProxyCounter.OVERLAY_REARM_WAIT)
         }
-        pending = null; before = null; beforeId = null; candidate = null; afterId = null; comparison = null
+        pending = null; before = null; beforeId = null; candidate = null; ambiguity = null; afterId = null; comparison = null
         status = ProxyStatus.WAITING_FOR_TARGET
         emit()
     }
@@ -113,7 +115,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     }
     fun arm() {
         if (busy || overlayAttempted) return
-        counters = LongArray(ProxyCounter.entries.size); candidate = null; beforeId = null; afterId = null; comparison = null
+        counters = LongArray(ProxyCounter.entries.size); candidate = null; ambiguity = null; beforeId = null; afterId = null; comparison = null
         count(ProxyCounter.OVERLAY_ARM_ATTEMPTS)
         try {
             if (!port.supported()) { status = ProxyStatus.UNSUPPORTED; emit(); return }
@@ -220,8 +222,9 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
             count(ProxyCounter.TOUCH_UP)
             val snapshot = current() ?: run { lostDuringTap(); return }
             before = ProxyScreen.from(snapshot); beforeId = snapshot.snapshotId
-            val resolution = ProxyPointResolver.resolve(tap.x, tap.y, snapshot.targetPackage, snapshot.nodes)
+            val resolution = ProxyPointResolver.resolve(tap.x, tap.y, snapshot.targetPackage, snapshot.nodes, snapshot.inputFocus)
             candidate = resolution.candidate
+            ambiguity = resolution.ambiguity
             count(when (resolution.outcome) {
                 ProxyResolution.UNIQUE -> ProxyCounter.POINT_UNIQUE
                 ProxyResolution.AMBIGUOUS -> ProxyCounter.POINT_AMBIGUOUS
@@ -311,7 +314,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
         cancelStability()
         pending = null
         val removed = remove()
-        candidate = null; beforeId = null; afterId = null; comparison = null
+        candidate = null; ambiguity = null; beforeId = null; afterId = null; comparison = null
         finish(if (removed) terminalReason else ProxyStatus.REMOVE_FAILED)
     }
     private fun finish(reason: ProxyStatus) {

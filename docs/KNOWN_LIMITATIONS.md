@@ -245,3 +245,33 @@ changes may be programmatic, and missing change may reflect incomplete accessibi
 semantics or late rendering. Neither outcome proves the intended app action succeeded
 or failed. No after snapshot yields neither effect counter. Resolver ambiguity is
 unchanged and remains a separate problem; no RecordedAction is synthesized.
+
+
+## Single tested forwarding success; target ambiguity remains
+
+The owner now reports a physical API-36 Zomato Search success: one DOWN/UP was
+consumed, the overlay removed, the 80 ms settle completed, dispatch accepted/completed,
+and an after snapshot obtained with screen/tree change and observedEffect=true.
+Search opened correctly. Forwarding is PHYSICALLY VALIDATED FOR THIS SINGLE TESTED
+ZOMATO SEARCH INTERACTION. The earlier failed forwarded trial remains relevant to
+repeatability; this one success does not validate other controls/apps. Structural
+identification remained POINT_AMBIGUOUS=1, POINT_UNIQUE=0 and is NOT YET VALIDATED.
+F6 remains NOT PASSED and T1-T14 remain NOT TESTED.
+
+Ambiguity diagnostics explain only the resolver's existing preferred competing set,
+not every containing UI node. At most five entries are retained; candidateCount covers
+the full bounded set, and truncated indicates omitted entries. Pairwise relations cover
+only retained ordinals (maximum four per entry). Paths imply structural ancestry or
+siblinghood, never semantic equivalence or stable selectors. Identical paths with
+inconsistent node identity report UNKNOWN; matching path and internal identity can
+report SAME_NODE without exposing that identity. Resource IDs/classes can be absent
+or unstable, and focusable/focused metadata can be unknown. Exact structural ordering
+ties preserve canonical traversal order; ordering is not a durable cross-screen ID.
+
+Bounds are intentionally omitted, so the explanation can show an ancestor relationship
+without displaying the geometry that prevented unique resolution. Password/sensitive
+candidates never appear; foreign nodes are excluded before candidate selection. No
+coordinates, raw text, descriptions, sibling labels, typed values or foreign package
+names are added to diagnostics. No recorder schema, action inference, resolution rule,
+physical forwarding lifecycle, persistence, network or AI behavior changes here.
+The new diagnostic payload itself still needs device inspection.
