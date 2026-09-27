@@ -448,3 +448,30 @@ relations, ordering/truncation, privacy, immutability and unchanged one-shot for
 with an unchanged serialized trace. Debug assembly passes; lint reports no issues.
 Source checks show exactly the existing experimental dispatchGesture path and zero
 prohibited API matches. No commit, push or agent-run device test was performed.
+
+
+## Geometric specificity diagnostics
+
+Owner-reported successful Search forwarding still produced POINT_AMBIGUOUS=1 with
+four structural candidates: an anonymous clickable ViewGroup, the resource-bearing
+clickable Search LinearLayout, a clickable GridView and a nested anonymous FrameLayout.
+The collection/container branch and Search control were structurally unrelated; the
+forwarded tap nevertheless opened Search. No target is selected from this evidence.
+
+The ambiguity payload now adds geometryAreaRank, centerProximityRank, structuralRole
+and hasResourceId. Ranking is independent of display ordering and uses the full bounded
+candidate set, with shared dense ranks for ties. Only relative ranks are exported;
+all raw geometry remains local. Generic platform class semantics classify collections
+and containers without resource-ID keyword matching, app-specific rules or content.
+Existing resolver decisions, forwarding lifecycle/timing, recorded schemas and zero
+RecordedAction behavior remain unchanged. Next: inspect the four candidates' relative
+ranks on-device before considering any resolution-policy proposal. F6 remains NOT
+PASSED and T1-T14 remain NOT TESTED.
+
+Validation: **402 JVM tests passed**, zero failures/errors/skips, including all prior
+385 tests and 17 new geometry/role regressions. The existing privacy field allowlist
+was extended only for the four approved diagnostic fields. `:app:testDebugUnitTest
+:app:assembleDebug :app:lintDebug` succeeded offline; lint reports no issues. The local
+build required an ignored workspace Android user directory and Kotlin's non-daemon
+fallback under sandbox restrictions; no project build settings were changed. No
+commit, push or additional physical validation was performed.

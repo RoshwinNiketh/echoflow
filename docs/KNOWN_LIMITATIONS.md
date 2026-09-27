@@ -275,3 +275,24 @@ coordinates, raw text, descriptions, sibling labels, typed values or foreign pac
 names are added to diagnostics. No recorder schema, action inference, resolution rule,
 physical forwarding lifecycle, persistence, network or AI behavior changes here.
 The new diagnostic payload itself still needs device inspection.
+
+
+## Relative geometry diagnostics (no resolution policy change)
+
+Ambiguous candidates now expose dense area and center-proximity ranks: rank 1 is
+smallest containing area or closest center, equal values share a rank, and the next
+distinct value receives the next rank. Ranks use the entire existing bounded competing
+set before the five-entry diagnostic cap; rank 1 may therefore be omitted from the
+retained entries. Candidate display order is unchanged. Area uses overflow-safe exact
+integer multiplication internally; proximity uses squared Euclidean center-to-touch
+distance with widened floating-point arithmetic (not normalized by node size).
+Only ranks escape: no raw point, bounds, dimensions, pixel area or distance is retained
+in diagnostics. These separate signals never select a winner or alter forwarding.
+
+Structural roles use exact known Android/AndroidX collection/container class names,
+editable/clickable flags and resource-ID presence only. Editable takes precedence;
+known collections remain collections even when clickable. Known generic containers
+without an ID can be marked generic; a clickable LinearLayout with an ID remains a
+clickable control. Unknown custom subclasses cannot reliably be classified from class
+name alone. Resource-ID presence does not prove stability; no ID words are interpreted.
+Geometry and roles are diagnostic evidence, not semantic identity or durable selectors.

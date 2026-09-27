@@ -28,7 +28,7 @@ internal object ProxyPointResolver {
             (other.childIndexPath.size < path.size && path.take(other.childIndexPath.size) == other.childIndexPath &&
                 bounds.left >= other.bounds.left && bounds.top >= other.bounds.top &&
                 bounds.right <= other.bounds.right && bounds.bottom <= other.bounds.bottom) }
-        return if (unique) ProxyPointResult(ProxyResolution.UNIQUE, deepest.proxyIdentity()) else ProxyPointResult(ProxyResolution.AMBIGUOUS, ambiguity = ambiguityDiagnostics(candidates, inputFocus))
+        return if (unique) ProxyPointResult(ProxyResolution.UNIQUE, deepest.proxyIdentity()) else ProxyPointResult(ProxyResolution.AMBIGUOUS, ambiguity = ambiguityDiagnostics(candidates, inputFocus, x, y))
     }
 }
 

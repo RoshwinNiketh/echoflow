@@ -102,7 +102,7 @@ class ProxyAmbiguityDiagnosticsTest {
         for (value in listOf("25.75", "30.25", "NodeBounds", "TYPED_VALUE", "PRIVATE_DESCRIPTION", "SIBLING_SECRET", "SNAPSHOT_LOCAL_SECRET", "FOREIGN_RESOURCE", "foreign.package", "org.target"))
             assertFalse(value, ui.contains(value))
         assertEquals(2, d.candidateCount)
-        val allowed = setOf("ordinal", "resourceId", "className", "clickable", "editable", "scrollable", "focusable", "focused", "childIndexPath", "depth", "actionCategory", "relations")
+        val allowed = setOf("ordinal", "resourceId", "className", "clickable", "editable", "scrollable", "focusable", "focused", "childIndexPath", "depth", "actionCategory", "relations", "geometryAreaRank", "centerProximityRank", "structuralRole", "hasResourceId")
         assertTrue(ProxyAmbiguityCandidate::class.java.declaredFields.all { it.name in allowed })
         assertEquals(setOf("candidateCount", "candidates", "truncated"), ProxyAmbiguityDiagnostics::class.java.declaredFields.map { it.name }.toSet())
     }
