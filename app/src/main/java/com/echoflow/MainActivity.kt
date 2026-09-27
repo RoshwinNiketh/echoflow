@@ -20,6 +20,7 @@ import com.echoflow.accessibility.EchoFlowAccessibilityService
 import com.echoflow.accessibility.SnapshotPolicies
 import com.echoflow.recording.TeachingRecording
 import com.echoflow.recording.RecordingState
+import com.echoflow.recording.touchDisplay
 
 class MainActivity : Activity() {
     private val sessions = AccessibilityObservation.sessions
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var start: Button
     private lateinit var recordingSummary: TextView
     private lateinit var teachingDiagnostics: TextView
+    private lateinit var touchDiagnostics: TextView
     private val recorder by lazy { TeachingRecording.get(packageName) }
     private val refresh = object : Runnable {
         override fun run() { render(); handler.postDelayed(this, 500) }
@@ -87,6 +89,8 @@ class MainActivity : Activity() {
             addView(recordingSummary)
             teachingDiagnostics = TextView(this@MainActivity)
             addView(teachingDiagnostics)
+            touchDiagnostics = TextView(this@MainActivity)
+            addView(touchDiagnostics)
             addView(Button(this@MainActivity).apply {
                 setText(R.string.open_accessibility_settings)
                 setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -135,6 +139,8 @@ class MainActivity : Activity() {
                 getString(R.string.snapshot_currency, (repository.currentSnapshot === snapshot).toString())
         }
         val recording = recorder.view()
+        touchDiagnostics.text = if (recording.state == RecordingState.STOPPED)
+            getString(R.string.touch_diagnostics, recording.touchDiagnostics?.touchDisplay().orEmpty()) else ""
         val trace = recording.trace
         val header = getString(R.string.recording_summary, recording.state.name,
             trace?.actions?.size ?: 0, recording.pendingActionCount,

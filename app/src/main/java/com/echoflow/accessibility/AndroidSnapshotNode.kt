@@ -47,6 +47,7 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             editable = node.isEditable, password = sensitive, visibleToUser = node.isVisibleToUser,
             childIndexPath = emptyList(), inputType = inputType, focusable = node.isFocusable,
             selected = node.isSelected, checked = node.isChecked,
+            focused = node.isFocused,
             supportedActions = actions.take(limits.maxActionsPerNode).map { it.id },
         ), clipped, actions.size > limits.maxActionsPerNode)
     }

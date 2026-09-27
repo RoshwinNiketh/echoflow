@@ -144,3 +144,38 @@ foreign=45, uncertain=9, recovered=0. No physical success is claimed for the cor
   SET_TEXT stays omitted. No event.text, polling loop or heuristic text guess was added.
 - F6 remains unresolved and Samsung T1-T14 remain NOT TESTED. Repeat the same physical
   scenario with the updated context, scroll-suppression and action-boundary counters.
+
+## Touch diagnostics and latest physical evidence
+
+- Later owner-reported Chrome evidence: conservative null-source CLICK correlation
+  succeeded; SET_TEXT remains unavailable. Zomato exposed zero target CLICK/TEXT,
+  zero usable target focus/selection evidence and no editable episode. With no
+  deliberate scroll, five target scroll notifications yielded three SCROLL_UNKNOWN
+  actions. They look programmatic, but their cause is unverified. Existing scroll
+  recording is unchanged; touch diagnostics are not an action inference mechanism.
+- System touch-boundary event availability and ordering must be tested on the actual
+  device/accessibility configuration. Subscribing does not prove delivery. No touch
+  exploration mode, interception, overlay, forwarding or raw MotionEvent handler was
+  enabled to obtain them. Missing events can leave every scroll counted outside a
+  touch episode; that alone does not prove programmatic scrolling.
+- A touch interval can contain unrelated changes, foreign semantic notifications,
+  animations or delayed events. Semantic episode counters include all packages;
+  target scroll totals are separately identified without retaining foreign names.
+  Event-time ordering and monotonic receipt bounds reduce stale association but
+  cannot establish physical causation. No coordinates or gesture classification exist.
+- Before snapshots may predate Start; no historical/partial/non-current result is
+  accepted. After evidence waits at least 150 ms and at most 1 second after End,
+  within the 5-second episode bound. Slow IPC, missing complete captures, context loss,
+  new touches or malformed sequences can intentionally leave after evidence absent.
+  Only one episode can be active or awaiting after; no event history is retained.
+- Structural identity uses package/resource/class/bounds/flags/path, not durable
+  selectors. Layout movement/reparenting may appear as removal/addition; missing
+  input-focus values cannot prove focus transitions. Sensitive nodes are excluded.
+  Screen-signature comparisons omit labels, so label-only changes are invisible.
+  All differences are diagnostic observations, not demonstrated CLICK/SET_TEXT.
+- Stop freezes a fixed-counter summary; teaching Start resets it. Diagnostics and
+  structural projections remain local/memory-only, with no persistence, logging,
+  network, AI or action dispatch. UI output contains no coordinates or node labels.
+- F6 remains **NOT PASSED**; Samsung T1-T14 remain **NOT TESTED**. New touch delivery,
+  timing and diff behavior still require physical-device evidence with device/OS/app
+  version, dates and repetitions. JVM/build evidence cannot establish feasibility.

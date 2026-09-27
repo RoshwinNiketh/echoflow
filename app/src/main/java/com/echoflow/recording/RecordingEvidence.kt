@@ -94,4 +94,5 @@ data class RecordingView(
     val pendingActionCount: Int,
     val lastDiagnostic: RecordingDiagnostic?,
     val eventDiagnostics: TeachingDiagnostics,
+    val touchDiagnostics: TouchDiagnostics? = null,
 )

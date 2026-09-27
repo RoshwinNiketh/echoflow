@@ -25,6 +25,7 @@ class RecordingSessionController(
     private var uncertainUntil: Long? = null
     private var uncertaintyExpired = false
     private var correlator: TeachingInteractionCorrelator? = null
+    private var touch: TeachingTouchEpisodeTracker? = null
     private data class Key(val resourceId: String?, val className: String?, val bounds: NodeBounds, val path: List<Int>)
     private data class Pending(var action: RecordedAction, val key: Key, val startMs: Long, var lastMs: Long)
     private data class Awaiting(val actionId: String, val beforeSnapshotId: String, val revision: Long, val eventEpochMs: Long)
@@ -45,6 +46,8 @@ class RecordingSessionController(
         bound = active; traceId = UUID.randomUUID().toString(); startedAt = epochMs(); endedAt = null
         actions.clear(); pending = null; awaiting = null; lastClick = null; diagnostic = null
         counters = TeachingCounters(); contextLost = false; uncertainUntil = null; uncertaintyExpired = false
+        touch?.stop()
+        touch = TeachingTouchEpisodeTracker(active.sessionId, active.targetPackage)
         correlator?.close()
         correlator = TeachingInteractionCorrelator(active.sessionId, active.targetPackage, correlationLimits, counters::correlation)
         state = if (currentSnapshot() != null) RecordingState.RECORDING else RecordingState.WAITING_FOR_TARGET_SNAPSHOT
@@ -52,6 +55,7 @@ class RecordingSessionController(
     }
 
     @Synchronized fun stop() {
+        touch?.stop()
         if (isTeaching()) { correlator?.close(); correlator = null; uncertainUntil = null; uncertaintyExpired = false; flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED }
     }
 
@@ -66,7 +70,21 @@ class RecordingSessionController(
             startedAtEpochMs = startedAt, endedAtEpochMs = endedAt,
             actions = frozen(actions + listOfNotNull(pending?.action))) }
         return RecordingView(state, bound?.sessionId, bound?.targetPackage, trace,
-            if (pending == null) 0 else 1, diagnostic, counters.snapshot())
+            if (pending == null) 0 else 1, diagnostic, counters.snapshot(), touch?.view(nowMs()))
+    }
+
+    /** System boundaries bypass package/source expectations and all action-producing recorder paths. */
+    @Synchronized fun onTouchBoundary(sessionId: String, trigger: SnapshotTrigger, eventMs: Long,
+        targetCurrent: Boolean, receiptEpochMs: Long): Long? {
+        invalidateSessionIfNeeded()
+        if (!isTeaching() || bound?.sessionId != sessionId) return null
+        val tracker = touch ?: return null
+        if (trigger != SnapshotTrigger.TOUCH_INTERACTION_START && trigger != SnapshotTrigger.TOUCH_INTERACTION_END) return null
+        counters.raw(trigger)
+        if (trigger == SnapshotTrigger.TOUCH_INTERACTION_START) {
+            tracker.start(eventMs, nowMs(), targetCurrent, currentSnapshot()?.takeIf { it.capturedAtEpochMs <= receiptEpochMs })
+        } else if (tracker.end(eventMs, nowMs(), targetCurrent, receiptEpochMs)) return tracker.settleMs
+        return null
     }
 
     /** Called BEFORE the service asks its existing coalescer to capture the resulting screen. */
@@ -75,6 +93,11 @@ class RecordingSessionController(
         if (!isTeaching()) return
         val active = bound ?: return
         if (event.sessionId != active.sessionId) return
+        if (event.trigger == SnapshotTrigger.TOUCH_INTERACTION_START || event.trigger == SnapshotTrigger.TOUCH_INTERACTION_END) {
+            onTouchBoundary(event.sessionId, event.trigger, event.notificationTimeMs, currentSnapshot() != null, event.receivedAtEpochMs)
+            return
+        }
+        touch?.semantic(event.trigger, event.packageName == active.targetPackage, event.notificationTimeMs, nowMs())
         counters.raw(event.trigger)
         counters.context(when (event.packageName) {
             active.targetPackage -> TeachingCounter.TARGET_EVENTS
@@ -222,10 +245,14 @@ class RecordingSessionController(
     }
 
     /** The service forwards publication results; historical/rejected captures cannot fill after. */
-    @Synchronized fun onCapture(result: CaptureResult) {
+    @Synchronized fun onCapture(result: CaptureResult, diagnosticOnly: Boolean = false) {
         invalidateSessionIfNeeded()
         if (!isTeaching() || sessions.repository.read().latestResult !== result) return
         val snapshot = currentSnapshot()
+        if (snapshot == null) touch?.contextUnavailable()
+        else touch?.snapshot(snapshot, true, nowMs())
+        // A capture requested only by touch diagnostics cannot synthesize/finalize recorded actions.
+        if (diagnosticOnly && snapshot != null) return
         if (snapshot == null) {
             if (!contextLost) counters.context(TeachingCounter.CONTEXT_LOSSES)
             contextLost = true
@@ -261,12 +288,13 @@ class RecordingSessionController(
         invalidateSessionIfNeeded()
         if (isTeaching()) counters.correlation(counter)
     }
-    @Synchronized fun tick() { invalidateSessionIfNeeded(); pollCorrelation(); flushExpired(nowMs()) }
+    @Synchronized fun tick() { invalidateSessionIfNeeded(); touch?.tick(nowMs()); pollCorrelation(); flushExpired(nowMs()) }
     @Synchronized fun pendingCorrelationDelay(): Long? {
         invalidateSessionIfNeeded()
         expireUncertainty()
         if (!isTeaching()) return null
-        return uncertainUntil?.let { (it - nowMs()).coerceAtLeast(1) } ?: correlator?.pendingDelay(nowMs())
+        val correlation = uncertainUntil?.let { (it - nowMs()).coerceAtLeast(1) } ?: correlator?.pendingDelay(nowMs())
+        return listOfNotNull(correlation, touch?.pendingDelay(nowMs())).minOrNull()
     }
     @Synchronized fun needsContextRecovery(): Boolean = isTeaching() &&
         sessions.repository.read().latestResult?.status == CaptureStatus.WINDOW_UNAVAILABLE

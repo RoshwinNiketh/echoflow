@@ -4,6 +4,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CaptureCoalescerTest {
+    @Test fun touchEndWaitsForSettleWithoutBlockingOrRepeating() {
+        policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
+        assertEquals(0, captured.size); assertEquals(1, clock.pendingCount)
+        clock.advance(149); assertTrue(captured.isEmpty())
+        clock.advance(150); assertEquals(1, captured.size)
+        clock.advance(1000); assertEquals(1, captured.size); assertEquals(0, clock.pendingCount)
+    }
+    @Test fun touchEndMergesWithContentBurstAndKeepsOneTimer() {
+        event(); clock.advance(10); event()
+        policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
+        for (time in 11L..299L) { clock.advance(time); event(); assertEquals(1, clock.pendingCount) }
+        clock.advance(300); assertEquals(2, captured.size); assertEquals(0, clock.pendingCount)
+    }
+    @Test fun windowStateCannotPreemptTouchSettleWithAnEarlyCapture() {
+        policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
+        clock.advance(10); event(SnapshotTrigger.WINDOW_STATE_CHANGED)
+        assertTrue(captured.isEmpty()); clock.advance(150); assertEquals(1, captured.size)
+    }
+    @Test fun touchTimerCannotDispatchAfterObservationRestart() {
+        policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
+        val dequeued = clock.tasks.single().action
+        sessions.start("org.example.target"); dequeued(); clock.advance(1000)
+        assertTrue(captured.isEmpty()); assertEquals(0, clock.pendingCount)
+    }
+    @Test fun touchRequestDoesNotDowngradePendingSemanticCaptureToDiagnosticOnly() {
+        event(); clock.advance(10); event(SnapshotTrigger.VIEW_TEXT_CHANGED)
+        policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
+        clock.advance(300)
+        assertEquals(SnapshotTrigger.VIEW_TEXT_CHANGED, captured.last().trigger)
+        assertEquals(2, captured.size)
+    }
     private class FakeScheduler : CaptureScheduler {
         data class Task(val due: Long, val action: () -> Unit, var cancelled: Boolean = false)
         var now = 0L

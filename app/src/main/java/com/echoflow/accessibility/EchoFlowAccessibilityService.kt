@@ -40,7 +40,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
                 if (decision.recovered) recorder.contextDiagnostic(CorrelationCounter.TARGET_WINDOW_RECOVERED)
                 val result = engine.capture(request.session.targetPackage, request.trigger, request.windowClassName,
                     request.session, request.revision) { root }
-                recorder.onCapture(result)
+                recorder.onCapture(result, diagnosticOnly = request.trigger == SnapshotTrigger.TOUCH_INTERACTION_END)
             }
         }
         scheduleCorrelationTick()
@@ -77,6 +77,8 @@ class EchoFlowAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> SnapshotTrigger.VIEW_SCROLLED
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> SnapshotTrigger.VIEW_FOCUSED
             AccessibilityEvent.TYPE_VIEW_SELECTED -> SnapshotTrigger.VIEW_SELECTED
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> SnapshotTrigger.TOUCH_INTERACTION_START
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_END -> SnapshotTrigger.TOUCH_INTERACTION_END
             else -> SnapshotTrigger.UNKNOWN
         }
         // Confirm context before any event can authorize teaching evidence from the repository.
@@ -88,6 +90,15 @@ class EchoFlowAccessibilityService : AccessibilityService() {
                 if (observedPackage != active.targetPackage) recorder.contextDiagnostic(CorrelationCounter.BENIGN_FOREIGN_RETAINED)
                 if (decision.recovered) recorder.contextDiagnostic(CorrelationCounter.TARGET_WINDOW_RECOVERED)
             }
+        }
+        if (trigger == SnapshotTrigger.TOUCH_INTERACTION_START || trigger == SnapshotTrigger.TOUCH_INTERACTION_END) {
+            // System boundary: no source getter, no package requirement, no action inference.
+            val delay = recorder.onTouchBoundary(active.sessionId, trigger, event.eventTime,
+                context == TargetContext.CURRENT, System.currentTimeMillis())
+            if (delay != null && context == TargetContext.CURRENT)
+                coalescer.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, windowClass, minimumDelayMs = delay)
+            scheduleCorrelationTick()
+            return
         }
         if (recorder.acceptsEvents(active.sessionId)) {
             val actionEvent = trigger == SnapshotTrigger.VIEW_CLICKED ||

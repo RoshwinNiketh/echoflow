@@ -262,3 +262,69 @@ lint reports no issues found. Source searches found no performAction( or dispatc
 implementation. No physical-device validation, commit or push was performed by the
 agent. F6 remains unresolved; T1-T14 and B1 are not marked passed. Next: repeat this exact no-scroll Chrome trial on-device and
 inspect the new fixed counters before broadening the implementation.
+
+## Touch-boundary diagnostics after target-app trials
+
+Latest owner-reported physical evidence (not agent-run validation): Chrome's
+conservative null-source CLICK correlation succeeded; SET_TEXT remains unavailable.
+This supersedes the earlier unsuccessful Chrome click trial described above.
+
+Zomato: start observation/teaching, switch to Zomato, wait, tap search, wait, type,
+wait, return to EchoFlow and stop, with **no deliberate scrolling**. The trace had
+three SCROLL_UNKNOWN actions and no CLICK/SET_TEXT. Raw events: click=2, text=0,
+scroll=32, focus=6, selection=0. Target CLICK=0 (foreign=2); target TEXT=0; usable
+target focus/selection evidence=0; editable episodes/fingerprint changes/fallback
+text=0. Target scroll pipeline: events/source-present/before-available/resolved=5,
+accepted=3, duplicate-or-coalesced=2. Context: active-target-root accepted=735,
+uncertainty suspended=2, grace expired=0, benign foreign retained=61, confirmed
+departure=3, uncertain=4. Target-window handling is substantially better, but target
+semantic events are insufficient for this interaction. Programmatic-looking scroll
+notifications were recorded despite no deliberate scroll; their cause is not proven.
+Device/OS/app versions, date of each physical trial and repetitions remain unspecified.
+
+Added observe-only TYPE_TOUCH_INTERACTION_START/END subscriptions and explicit
+triggers. No source lookup or package-specific source expectation applies to these
+system boundaries. A pure tracker retains at most one active/awaiting-after episode,
+one compact completed summary and fixed saturating counters. Start/End use copied
+event times and local monotonic receipt times; nested starts abort the prior active
+episode, malformed ends reset safely. Active episodes expire at 5 seconds. Stop
+freezes diagnostics, new teaching Start resets them, process death loses everything.
+
+Before evidence must be canonical, current, complete, same session and exact target.
+End in verified target context requests the existing coalescer with a 150 ms minimum
+settle delay, still respecting its 300 ms capture interval. One pending timer/request
+is retained, with no busy-wait or polling loop. After association requires a new
+complete current target snapshot after End and settling, within 1 second of End and
+the original 5-second bound. Context loss cancels after association; foreign roots
+are never traversed. Captures requested only by touch diagnostics bypass action
+creation/finalization. Existing semantic-event recording and SCROLL_UNKNOWN rules
+remain unchanged.
+
+Diffs compare bounded structural projections: input focus/selection transitions,
+editable appearance/disappearance, actionable/resource-ID sets and structural tree
+identity. Signature comparisons exclude labels. Snapshot-local node IDs are ignored;
+duplicate identities/multiple focus or selection candidates are ambiguous. Sensitive
+nodes are excluded, and text/description/sibling labels are never retained. Input
+focus (`isFocused`) is newly copied into the canonical normalized node model.
+These observations do not establish causation, intent or an action to replay.
+
+Scroll totals distinguish events inside/outside active touch episodes, with separate
+target-only totals. Completed episodes count the five semantic event categories.
+After Stop, the developer UI shows only fixed counters and structural booleans/counts;
+no coordinates, labels, package names, identities, raw trees or literal input.
+
+F6 remains **NOT PASSED**. Samsung T1-T14 remain **NOT TESTED**. Next: repeat the
+no-deliberate-scroll Zomato and Chrome trials on a physical device and compare touch
+delivery, target scroll-inside/outside counts and structural changes. Do not infer
+CLICK/SET_TEXT from touch boundaries or change scroll recording based on them yet.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+passed with **297 JVM tests**, zero failures/errors/skips. All existing 238 tests
+remain passing. Added 41 pure touch/diff tests, 13 recorder integration tests and 5
+coalescer tests (59 new tests total). Coverage includes malformed/expired episodes,
+session/context/completeness gates, privacy/immutability, diff ambiguity, separate
+scroll totals, Start reset/Stop freeze, no touch-derived actions, and preserving
+ordinary pending captures when diagnostic requests merge. Debug assembly succeeded;
+lint reports no issues found. Searches of app/src/main found no performAction(,
+dispatchGesture( or onMotionEvent( implementation. No physical validation, commit or
+push was performed by the agent for this change.

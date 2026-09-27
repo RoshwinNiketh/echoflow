@@ -19,4 +19,5 @@
     <string name="recording_action">%1$d. %2$s\nResource: %3$s; class: %4$s\nClickable: %5$s; editable: %6$s\nBefore: true; after: %7$s; target resolved: %8$s</string>
     <string name="snapshot_summary">Latest result: %1$s\nSnapshot: %2$s\nPackage: %3$s\nCapture epoch ms: %4$s\nVisited/normalized/pruned: %5$s\nCapture duration ms: %6$s\nIncomplete reasons: %7$s\nSignature IDs/labels: %8$s\nResource IDs/visible text/descriptions/actionable: %9$s\nMax depth: %10$s\nTrigger: %11$s\nCandidate signature fingerprint: %12$s</string>
     <string name="teaching_event_diagnostics">Teaching event diagnostics\nRaw: %1$s\n\nContext: %2$s\n\nAction pipelines:\n%3$s\n\nCorrelation:\n%4$s\n\nACCEPTED counts new actions; DUPLICATE_OR_COALESCED counts merged/suppressed events. OMIT_* identifies the first direct-path rejecting gate; correlation outcomes are separate. Unreached stages stay zero. Skipped/failed inspection is not SOURCE_MISSING. CONTEXT_LOSSES counts unavailable episodes until a complete target snapshot returns.</string>
+    <string name="touch_diagnostics">Touch diagnostics (observations only)\n%1$s</string>
 </resources>
