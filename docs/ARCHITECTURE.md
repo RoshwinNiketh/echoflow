@@ -281,3 +281,61 @@ CLICK_FINALIZED_AT_ACTION_BOUNDARY and EDITABLE_TEXT_UNAVAILABLE. Existing gener
 summary rendering displays them without new UI structure. The confirmed-departure
 counter now increments on transition to PACKAGE_MISMATCH rather than every repeated
 foreign notification; recovery counters still count successful metadata probes.
+
+### Experimental delegating touch probe (API 33+)
+
+The API 36 owner trial delivered zero AccessibilityEvent touch starts/ends. That
+subscription/mapping is removed. TouchInteractionController replaces it as the sole
+physical-touch diagnostic source on the experimental branch. Internal touch triggers
+remain as controller boundary/capture categories; RecordingEvent cannot supply them.
+
+The debug developer UI has an unchecked, non-persisted API-33+ opt-in. Explicit
+teaching Start carries the request through a synchronous TeachingListener with the
+teaching/observation IDs. Start/Stop/observation replacement notify the service directly;
+Activity refresh does not drive lifecycle. No Activity reference is retained. The
+service removes its listener on unbind/destruction. Ordinary teaching leaves the probe off.
+
+EchoFlowAccessibilityService owns the private, SDK-guarded default-display controller
+adapter. Pure DelegatingTouchProbe owns coordination, fixed counters and service-owned
+timers through a tiny platform port. Registration precedes dynamic enablement of only
+FLAG_REQUEST_TOUCH_EXPLORATION_MODE through setServiceInfo. XML declares the capability
+but omits the request flag. Flag read-back failure rejects arming. Cleanup unregisters
+the callback and removes only the exploration bit, preserving other flags. Failed
+cleanup requests disableSelf and exposes fixed failure counters. Reconnection clears
+leftover requests and never auto-rearms. See the
+[controller contract](https://developer.android.com/reference/android/accessibilityservice/TouchInteractionController)
+and [dynamic service configuration](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#setServiceInfo(android.accessibilityservice.AccessibilityServiceInfo)).
+
+Every callback ACTION_DOWN copies only action/time/display-local point primitives and
+unconditionally requests delegation before counters, clock checks, context queries,
+snapshot access or point resolution. This includes target, EchoFlow, IME, system and
+foreign interactions. MotionEvent never leaves the synchronous callback, and copied
+points are never stored or queued. There is no AccessibilityService.onMotionEvent
+override or generic-motion subscription. No other controller control request exists.
+
+Only afterward does root/window metadata establish target context. TouchPointResolver
+uses the existing complete current same-session target snapshot, without another tree
+walk. Editable/clickable candidates precede weaker actionable/scrollable candidates.
+A descendant wins only when ancestry and containing bounds agree; unrelated overlaps
+remain ambiguous. A sensitive containing node blocks resolution rather than selecting
+its parent. The result is structural identity, AMBIGUOUS or UNRESOLVED, never an action.
+
+ACTION_DOWN starts the existing bounded episode; confirmed STATE_DELEGATING followed
+by STATE_CLEAR ends it. No ACTION_UP is required. A valid target End requests the
+existing 150 ms settled capture/current-complete association/structural diff. Foreign
+or unknown context cannot supply after evidence. Diagnostic captures bypass recording
+action creation/finalization. Coordinates never enter recorder APIs, traces, diagnostic
+objects, serialization, UI, logs, disk or network. UI rendering excludes structural
+bounds, package names and labels; optional candidate resource/class/flags are allowed.
+
+A non-renewable 120-second activation deadline has a service Handler watchdog plus
+monotonic callback checks. Missing STATE_DELEGATING has a separate 1-second confirmation
+deadline. Exceptions, unexpected exploration/dragging states, lifecycle termination
+and watchdog expiry disarm. Cleanup invalidates callback generations, cancels only
+diagnostic captures and clears candidates/episode evidence. Fixed counters remain;
+ordinary pending content captures are preserved. Handlers run on the service main
+thread independently of Activity lifecycle; platform scheduling/IPC timing needs device
+measurement. Repeated arm requests cannot extend the deadline. No controller evidence
+creates CLICK, SET_TEXT, SCROLL or replay actions; semantic recording stays separate.
+DELEGATION_REQUESTED counts calls that returned without throwing; only the separate
+STATE_DELEGATING counter reports observed platform confirmation.

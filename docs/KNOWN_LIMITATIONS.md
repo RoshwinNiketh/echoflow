@@ -156,7 +156,7 @@ foreign=45, uncertain=9, recovered=0. No physical success is claimed for the cor
 - System touch-boundary event availability and ordering must be tested on the actual
   device/accessibility configuration. Subscribing does not prove delivery. No touch
   exploration mode, interception, overlay, forwarding or raw MotionEvent handler was
-  enabled to obtain them. Missing events can leave every scroll counted outside a
+  enabled in that prior experiment. Missing events can leave every scroll counted outside a
   touch episode; that alone does not prove programmatic scrolling.
 - A touch interval can contain unrelated changes, foreign semantic notifications,
   animations or delayed events. Semantic episode counters include all packages;
@@ -179,3 +179,36 @@ foreign=45, uncertain=9, recovered=0. No physical success is claimed for the cor
 - F6 remains **NOT PASSED**; Samsung T1-T14 remain **NOT TESTED**. New touch delivery,
   timing and diff behavior still require physical-device evidence with device/OS/app
   version, dates and repetitions. JVM/build evidence cannot establish feasibility.
+
+## Delegating controller experiment: not yet validated on device
+
+- The owner's API 36 trial delivered zero AccessibilityEvent touch boundaries. That
+  path is removed; a debug-only/default-off TouchInteractionController probe replaces
+  it. Chrome click correlation succeeded; SET_TEXT remains absent. Zomato lacks target
+  semantic evidence and still has unexplained scroll noise.
+- Touch exploration changes input handling. Delegation is requested before diagnostics
+  for every ACTION_DOWN, including foreign/IME/system/EchoFlow touches. Unchanged
+  physical Zomato interaction has **not** yet been demonstrated for this implementation.
+  Registration/flag read-back and mock tests cannot prove it.
+- Enablement requires API 33+, the capability and explicit experimental teaching opt-in.
+  It is disabled for older APIs and non-debug builds. Failed cleanup requests disableSelf;
+  the user may need to re-enable the service. Other accessibility services may affect
+  platform behavior and are outside this probe's flag ownership.
+- A service-owned, non-renewable 120-second watchdog and 1-second delegation-confirmation
+  timer bound the experiment. Handler/IPC delays mean this is not a hard real-time
+  scheduling guarantee; measure cleanup timing on-device. Explicit Stop does not wait
+  for the watchdog. Reconnection requires explicit teaching Start again.
+- Only the default display is supported. Display-local point/snapshot-screen alignment
+  under magnification, transformed windows, overlays, IMEs, multi-window layouts or stale
+  geometry is unproven. Containment does not prove input delivery. There is no additional
+  tree walk, foreign-tree hit test, gesture classification or action inference.
+- Long/malformed episodes or missing complete captures may have no after state. Missing
+  STATE_DELEGATING is reported; unexpected exploring/dragging states disarm. Semantic
+  touch counters span teaching, so scroll-outside totals while unarmed cannot establish
+  programmatic scrolling.
+- Points never enter state, traces, UI, logs, serialization, disk or network. Structural
+  candidates may contain internal node bounds, but UI excludes bounds, labels, descriptions
+  and foreign package names. Existing password guards exclude sensitive candidates;
+  mislabelled credentials remain an existing limitation. Disarm clears probe evidence.
+- F6 remains **NOT PASSED**; Samsung T1-T14 remain **NOT TESTED**. No physical success,
+  controller-derived click synthesis or cross-app automation is claimed.

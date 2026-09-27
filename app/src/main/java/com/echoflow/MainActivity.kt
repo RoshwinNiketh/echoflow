@@ -3,6 +3,9 @@ package com.echoflow
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
+import android.content.pm.ApplicationInfo
+import android.view.View
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -10,6 +13,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -21,6 +25,8 @@ import com.echoflow.accessibility.SnapshotPolicies
 import com.echoflow.recording.TeachingRecording
 import com.echoflow.recording.RecordingState
 import com.echoflow.recording.touchDisplay
+import com.echoflow.recording.TouchCounter
+import com.echoflow.accessibility.probeDisplay
 
 class MainActivity : Activity() {
     private val sessions = AccessibilityObservation.sessions
@@ -32,6 +38,8 @@ class MainActivity : Activity() {
     private lateinit var recordingSummary: TextView
     private lateinit var teachingDiagnostics: TextView
     private lateinit var touchDiagnostics: TextView
+    private lateinit var probeDiagnostics: TextView
+    private lateinit var experimentalProbe: CheckBox
     private val recorder by lazy { TeachingRecording.get(packageName) }
     private val refresh = object : Runnable {
         override fun run() { render(); handler.postDelayed(this, 500) }
@@ -77,9 +85,17 @@ class MainActivity : Activity() {
             summary = TextView(this@MainActivity)
             addView(status)
             addView(summary)
+            experimentalProbe = CheckBox(this@MainActivity).apply {
+                setText(R.string.arm_delegating_probe)
+                isChecked = false
+                isSaveEnabled = false
+                visibility = if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) View.VISIBLE else View.GONE
+                isEnabled = Build.VERSION.SDK_INT >= 33
+            }
+            addView(experimentalProbe)
             addView(Button(this@MainActivity).apply {
                 setText(R.string.start_teaching)
-                setOnClickListener { recorder.start(); render() }
+                setOnClickListener { recorder.start(experimentalProbe = experimentalProbe.isEnabled && experimentalProbe.isChecked); render() }
             })
             addView(Button(this@MainActivity).apply {
                 setText(R.string.stop_teaching)
@@ -91,6 +107,8 @@ class MainActivity : Activity() {
             addView(teachingDiagnostics)
             touchDiagnostics = TextView(this@MainActivity)
             addView(touchDiagnostics)
+            probeDiagnostics = TextView(this@MainActivity)
+            addView(probeDiagnostics)
             addView(Button(this@MainActivity).apply {
                 setText(R.string.open_accessibility_settings)
                 setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -139,6 +157,12 @@ class MainActivity : Activity() {
                 getString(R.string.snapshot_currency, (repository.currentSnapshot === snapshot).toString())
         }
         val recording = recorder.view()
+        val touching = recording.touchDiagnostics
+        probeDiagnostics.text = getString(R.string.delegating_probe,
+            recording.probeDiagnostics?.probeDisplay() ?: "NOT ARMED",
+            ((touching?.counters?.get(TouchCounter.TOUCH_WITH_TARGET_BEFORE) ?: 0) > 0).toString(),
+            ((touching?.counters?.get(TouchCounter.TOUCH_WITH_TARGET_AFTER) ?: 0) > 0).toString(),
+            ((touching?.counters?.get(TouchCounter.TOUCH_WITH_SCREEN_CHANGE) ?: 0) > 0).toString())
         touchDiagnostics.text = if (recording.state == RecordingState.STOPPED)
             getString(R.string.touch_diagnostics, recording.touchDiagnostics?.touchDisplay().orEmpty()) else ""
         val trace = recording.trace

@@ -89,6 +89,11 @@ internal class CaptureCoalescer(
     }
 
     @Synchronized fun cancelPending() { reset() }
+    /** Probe cleanup must not drop a pending ordinary semantic/content capture. */
+    @Synchronized fun cancelDiagnosticPending() {
+        settleUntil = null
+        if (pending?.trigger == SnapshotTrigger.TOUCH_INTERACTION_END) { cancelTimer(); pending = null }
+    }
     private fun cancelTimer() { ticket++; timer?.cancel(); timer = null }
     private fun reset() { cancelTimer(); pending = null; lastCaptureMs = null; activeId = null; settleUntil = null }
     override fun close() {

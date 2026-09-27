@@ -47,10 +47,10 @@ class TouchRecorderIntegrationTest {
             assertFalse(TeachingSourcePolicy.shouldInspect(pkg, null, trigger, false))
         }
     }
-    @Test fun boundaryPassedThroughEventApiStillNeverProducesActions() {
+    @Test fun removedAccessibilityEventBoundaryPathCannotStartOrCompleteEpisodes() {
         start(); recorder.onEvent(event(SnapshotTrigger.TOUCH_INTERACTION_START, node().teachingSource()))
         now += 100; recorder.onEvent(event(SnapshotTrigger.TOUCH_INTERACTION_END, node().teachingSource()))
-        assertTrue(actions().isEmpty()); assertEquals(1L, count(TouchCounter.TOUCH_EPISODES_COMPLETED))
+        assertTrue(actions().isEmpty()); assertEquals(0L, count(TouchCounter.TOUCH_EPISODES_COMPLETED))
     }
     @Test fun historicalSnapshotCannotSupplyBefore() {
         start(); val result = CaptureResult(CaptureStatus.ROOT_UNAVAILABLE); sessions.publish(active, result); recorder.onCapture(result)

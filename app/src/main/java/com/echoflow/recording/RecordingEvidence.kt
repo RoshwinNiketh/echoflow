@@ -95,4 +95,5 @@ data class RecordingView(
     val lastDiagnostic: RecordingDiagnostic?,
     val eventDiagnostics: TeachingDiagnostics,
     val touchDiagnostics: TouchDiagnostics? = null,
+    val probeDiagnostics: com.echoflow.accessibility.ProbeDiagnostics? = null,
 )

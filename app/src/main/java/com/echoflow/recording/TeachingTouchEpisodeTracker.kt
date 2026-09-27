@@ -146,6 +146,8 @@ internal class TeachingTouchEpisodeTracker(
         return (minOf(value.startReceipt + maximumMs, value.endReceipt?.plus(afterWaitMs) ?: Long.MAX_VALUE) - now).coerceAtLeast(1)
     }
     fun stop() { if (!stopped) { if (episode != null && episode?.endEvent == null) abort(); episode = null; stopped = true } }
+    /** Disarm/failure clears structural evidence but leaves fixed counters available for inspection. */
+    fun discardEvidence() { if (episode != null && episode?.endEvent == null) abort(); episode = null; last = null }
     private fun abort() { count(TouchCounter.TOUCH_EPISODES_ABORTED); episode = null }
     private fun summary(value: Episode) = TouchEpisodeSummary(value.startEvent, value.endEvent!!,
         value.startReceipt, value.endReceipt!!, value.current, value.endCurrent, value.before?.id, null,

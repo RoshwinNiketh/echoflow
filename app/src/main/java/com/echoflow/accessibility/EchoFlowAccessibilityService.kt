@@ -1,6 +1,13 @@
 package com.echoflow.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.TouchInteractionController
+import android.annotation.TargetApi
+import android.annotation.SuppressLint
+import android.content.pm.ApplicationInfo
+import android.view.Display
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.content.Intent
 import android.os.SystemClock
@@ -15,6 +22,11 @@ import com.echoflow.recording.RecordingSource
 import com.echoflow.recording.SourceInspection
 import com.echoflow.recording.RecordingEvent
 import com.echoflow.recording.TeachingRecording
+import com.echoflow.recording.TeachingLifecycle
+import com.echoflow.recording.TeachingListener
+import com.echoflow.recording.TeachingStopReason
+import com.echoflow.recording.TouchPointResolver
+import com.echoflow.recording.TouchPointResult
 
 /** Sole platform connection owner. Observation/teaching only; no dispatch, persistence or networking. */
 class EchoFlowAccessibilityService : AccessibilityService() {
@@ -28,6 +40,130 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     private val engine = AccessibilitySnapshotEngine(sessions)
     private val handler = Handler(Looper.getMainLooper())
     private val recorder by lazy { TeachingRecording.get(packageName) }
+    private var probe: DelegatingTouchProbe? = null
+    private var probeTeachingId: String? = null
+    private val probeScheduler = CaptureScheduler { delay, task ->
+        val runnable = Runnable { task() }
+        handler.postDelayed(runnable, delay)
+        ScheduledCapture { handler.removeCallbacks(runnable) }
+    }
+    private val teachingChanged = TeachingListener { event ->
+        when (event) {
+            is TeachingLifecycle.Started -> {
+                if (probeTeachingId != event.teachingId) {
+                    probe?.disarm(ProbeStopReason.TEACHING_STOPPED); probe = null; probeTeachingId = event.teachingId
+                    if (event.experimentalProbe && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                        if (Build.VERSION.SDK_INT >= 33) armProbe(event)
+                        else recorder.updateProbeDiagnostics(event.teachingId, ProbeDiagnostics(false,
+                            ProbeCounter.entries.associateWith { if (it == ProbeCounter.CONTROLLER_ARM_ATTEMPTS || it == ProbeCounter.CONTROLLER_ARM_FAILED) 1L else 0L },
+                            ProbeStopReason.API_UNSUPPORTED, null))
+                    }
+                }
+            }
+            is TeachingLifecycle.Stopped -> probe?.disarm(if (event.reason == TeachingStopReason.OBSERVATION_CHANGED)
+                ProbeStopReason.OBSERVATION_CHANGED else ProbeStopReason.TEACHING_STOPPED)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        probe?.disarm(ProbeStopReason.SERVICE_DESTROYED); probe = null; probeTeachingId = null
+        // Reconnection never restores an experiment or leaves a prior dynamic request active.
+        try {
+            val info = serviceInfo
+            if (info.flags and AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE != 0) {
+                info.flags = info.flags and AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE.inv()
+                serviceInfo = info
+                check(serviceInfo.flags and AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE == 0)
+            }
+        } catch (_: RuntimeException) { disableSelf(); return }
+        recorder.addTeachingListener(teachingChanged)
+    }
+
+    // Private API island with one explicitly SDK-gated caller; avoid an annotation-only AndroidX dependency.
+    @SuppressLint("UseRequiresApi")
+    @TargetApi(33)
+    private fun armProbe(teaching: TeachingLifecycle.Started) {
+        val active = teaching.observation
+        probe = DelegatingTouchProbe(Api33TouchPort(), probeScheduler, SystemClock::elapsedRealtime,
+            object : ProbeEvidenceSink {
+                override fun down(eventMs: Long, x: Float, y: Float): TouchPointResult {
+                    // Called synchronously ONLY after requestDelegating. Root metadata proves context;
+                    // hit testing uses the existing normalized snapshot, never a second tree walk.
+                    var result: TouchPointResult = TouchPointResult.Unresolved
+                    withTargetWindow(active.targetPackage) { decision, _ ->
+                        val current = decision.context == TargetContext.CURRENT && sessions.isCurrent(active)
+                        if (!current && sessions.isCurrent(active)) loseContext(active, decision, SnapshotTrigger.TOUCH_INTERACTION_START)
+                        recorder.onTouchBoundary(active.sessionId, SnapshotTrigger.TOUCH_INTERACTION_START,
+                            eventMs, current, System.currentTimeMillis())
+                        if (current) recorder.probeSnapshot(active.sessionId)?.let { snapshot ->
+                            result = TouchPointResolver.resolve(x, y, active.targetPackage, snapshot.nodes)
+                        }
+                    }
+                    scheduleCorrelationTick()
+                    return result
+                }
+                override fun clear() {
+                    withTargetWindow(active.targetPackage) { decision, _ ->
+                        val current = decision.context == TargetContext.CURRENT && sessions.isCurrent(active)
+                        if (!current && sessions.isCurrent(active)) loseContext(active, decision, SnapshotTrigger.TOUCH_INTERACTION_END)
+                        val delay = recorder.onTouchBoundary(active.sessionId, SnapshotTrigger.TOUCH_INTERACTION_END,
+                            SystemClock.uptimeMillis(), current, System.currentTimeMillis())
+                        if (current && delay != null) coalescer.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END,
+                            windowClass, minimumDelayMs = delay)
+                    }
+                    scheduleCorrelationTick()
+                }
+                override fun discard() { coalescer.cancelDiagnosticPending(); recorder.discardProbeEvidence() }
+            }, { recorder.updateProbeDiagnostics(teaching.teachingId, it) }).also { it.arm() }
+    }
+
+    /** The only TouchInteractionController/MotionEvent owner; never instantiated below API 33. */
+    @SuppressLint("UseRequiresApi") // Private, constructed only from the SDK-guarded armProbe method above.
+    @TargetApi(33)
+    private inner class Api33TouchPort : TouchControllerPort {
+        override val apiLevel: Int get() = Build.VERSION.SDK_INT
+        override val explorationFlag: Int get() = AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
+        private var controller: TouchInteractionController? = null
+        private var callback: TouchInteractionController.Callback? = null
+        override fun hasCapability() = serviceInfo.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_TOUCH_EXPLORATION != 0
+        override fun readFlags() = serviceInfo.flags
+        override fun writeFlags(flags: Int) { serviceInfo = serviceInfo.apply { this.flags = flags } }
+        override fun register(callbacks: ProbeCallbacks) {
+            val connection = getTouchInteractionController(Display.DEFAULT_DISPLAY)
+            controller = connection
+            val listener = object : TouchInteractionController.Callback {
+                override fun onMotionEvent(event: MotionEvent) {
+                    val action = event.actionMasked
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        val eventMs = event.eventTime
+                        val x = event.x
+                        val y = event.y
+                        // Coordinator's first operation for DOWN is the unconditional delegation request.
+                        callbacks.motion(true, eventMs, x, y)
+                    } else callbacks.motion(false, 0, 0f, 0f)
+                }
+                override fun onStateChanged(state: Int) {
+                    callbacks.state(when (state) {
+                        TouchInteractionController.STATE_TOUCH_INTERACTING -> ProbeControllerState.TOUCH_INTERACTING
+                        TouchInteractionController.STATE_DELEGATING -> ProbeControllerState.DELEGATING
+                        TouchInteractionController.STATE_CLEAR -> ProbeControllerState.CLEAR
+                        TouchInteractionController.STATE_TOUCH_EXPLORING -> ProbeControllerState.TOUCH_EXPLORING
+                        TouchInteractionController.STATE_DRAGGING -> ProbeControllerState.DRAGGING
+                        else -> ProbeControllerState.UNKNOWN
+                    })
+                }
+            }
+            callback = listener
+            connection.registerCallback(null, listener) // Service main thread; no retained/cross-thread MotionEvent.
+        }
+        override fun unregister() {
+            try { callback?.let { controller?.unregisterCallback(it) } }
+            finally { callback = null; controller = null }
+        }
+        override fun requestDelegating() { checkNotNull(controller).requestDelegating() }
+        override fun emergencyDisable() { disableSelf() }
+    }
     private val coalescer = CaptureCoalescer(sessions, CaptureScheduler { delayMs, task ->
         val callback = Runnable { task() }
         handler.postDelayed(callback, delayMs)
@@ -77,8 +213,6 @@ class EchoFlowAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> SnapshotTrigger.VIEW_SCROLLED
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> SnapshotTrigger.VIEW_FOCUSED
             AccessibilityEvent.TYPE_VIEW_SELECTED -> SnapshotTrigger.VIEW_SELECTED
-            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> SnapshotTrigger.TOUCH_INTERACTION_START
-            AccessibilityEvent.TYPE_TOUCH_INTERACTION_END -> SnapshotTrigger.TOUCH_INTERACTION_END
             else -> SnapshotTrigger.UNKNOWN
         }
         // Confirm context before any event can authorize teaching evidence from the repository.
@@ -90,15 +224,6 @@ class EchoFlowAccessibilityService : AccessibilityService() {
                 if (observedPackage != active.targetPackage) recorder.contextDiagnostic(CorrelationCounter.BENIGN_FOREIGN_RETAINED)
                 if (decision.recovered) recorder.contextDiagnostic(CorrelationCounter.TARGET_WINDOW_RECOVERED)
             }
-        }
-        if (trigger == SnapshotTrigger.TOUCH_INTERACTION_START || trigger == SnapshotTrigger.TOUCH_INTERACTION_END) {
-            // System boundary: no source getter, no package requirement, no action inference.
-            val delay = recorder.onTouchBoundary(active.sessionId, trigger, event.eventTime,
-                context == TargetContext.CURRENT, System.currentTimeMillis())
-            if (delay != null && context == TargetContext.CURRENT)
-                coalescer.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, windowClass, minimumDelayMs = delay)
-            scheduleCorrelationTick()
-            return
         }
         if (recorder.acceptsEvents(active.sessionId)) {
             val actionEvent = trigger == SnapshotTrigger.VIEW_CLICKED ||
@@ -212,7 +337,11 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun releaseWindow(window: AccessibilityWindowInfo) { if (Build.VERSION.SDK_INT < 33) window.recycle() }
 
-    override fun onInterrupt() { sessions.stop(); handler.removeCallbacks(correlationTick) }
-    override fun onUnbind(intent: Intent?): Boolean { sessions.stop(); handler.removeCallbacks(correlationTick); return super.onUnbind(intent) }
-    override fun onDestroy() { sessions.stop(); handler.removeCallbacks(correlationTick); sessions.removeSessionListener(observationChanged); targetWindows.clear(); coalescer.close(); super.onDestroy() }
+    private fun stopProbeService() {
+        probe?.disarm(ProbeStopReason.SERVICE_DESTROYED); probe = null; probeTeachingId = null
+        recorder.removeTeachingListener(teachingChanged)
+    }
+    override fun onInterrupt() { probe?.disarm(ProbeStopReason.SERVICE_DESTROYED); sessions.stop(); handler.removeCallbacks(correlationTick) }
+    override fun onUnbind(intent: Intent?): Boolean { stopProbeService(); sessions.stop(); handler.removeCallbacks(correlationTick); return super.onUnbind(intent) }
+    override fun onDestroy() { stopProbeService(); sessions.stop(); handler.removeCallbacks(correlationTick); sessions.removeSessionListener(observationChanged); targetWindows.clear(); coalescer.close(); super.onDestroy() }
 }

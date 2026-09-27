@@ -328,3 +328,59 @@ ordinary pending captures when diagnostic requests merge. Debug assembly succeed
 lint reports no issues found. Searches of app/src/main found no performAction(,
 dispatchGesture( or onMotionEvent( implementation. No physical validation, commit or
 push was performed by the agent for this change.
+
+## Delegating touch controller experiment
+
+Branch: `exp/delegating-touch-probe`, from `fix/teaching-event-correlation`.
+Owner-reported physical device API level: **36**. Chrome records a conservative
+null-source CLICK on `chrome:id/url_bar`; VIEW_TEXT_CHANGED remains absent and SET_TEXT
+fallback still did not fire. Zomato supplies zero target CLICK/TEXT and usable target
+focus/selection sources, no editable episode, and noisy VIEW_SCROLLED despite no
+physical scroll. The previous AccessibilityEvent touch experiment delivered
+TOUCH_START_EVENTS=0, TOUCH_END_EVENTS=0, TOUCH_EPISODES_STARTED=0. These are owner
+reports; model, app versions, exact trial dates and repetitions remain unspecified.
+
+Added a default-off, debug-only/API-33+ controller probe. Check its experimental opt-in
+before Start Teaching. An explicit service-owned listener handles arming and immediate
+Stop/observation replacement cleanup. Unbind/destruction, failures and a non-renewable
+120-second watchdog also disarm. Metadata declares touch-exploration capability, but
+the request flag is never on by default. Dynamic changes preserve other flags. Cleanup
+failure is surfaced and requests emergency service disable. Flag read-back does not
+prove successful physical input routing.
+
+Each ACTION_DOWN requests delegation before diagnostic work regardless of package.
+Then verified current target context allows transient point resolution against the
+complete canonical snapshot, without a second tree walk. Coordinates are discarded;
+the structural candidate is diagnostic only. STATE_DELEGATING then STATE_CLEAR supplies
+End for the existing bounded episode/150 ms capture/diff path. A missing delegation
+confirmation is diagnosed and bounded to 1 second. No replacement click, action
+inference, persistence, network, AI or replay was added.
+
+Removed the old TYPE_TOUCH_INTERACTION_START/END subscription/mapping. Internal
+boundary categories remain. One old test feeding boundaries through RecordingEvent
+was renamed/refactored to assert that this removed path cannot start/complete episodes;
+controller integration tests cover the replacement. Other existing tests are retained.
+
+The UI labels the probe EXPERIMENTAL and shows armed state, fixed counters, stop/failure
+reason and optional structural candidate metadata without bounds or coordinates.
+Disarm clears structural evidence; fixed counters remain. Chrome correlation, context
+recovery, uncertainty grace, snapshot privacy and strict schemas are preserved.
+minSdk remains 26. No dependency or module was added. F6 remains **NOT PASSED**;
+Samsung T1-T14 remain **NOT TESTED**.
+
+Next physical task: on the API 36 phone, confirm ACTION_DOWN delivery, STATE_DELEGATING,
+an unchanged real Zomato tap, useful point-resolution results, and Stop/watchdog cleanup.
+Record device/app versions, dates and repetitions. No controller-derived action
+synthesis until that evidence exists.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+passed with **374 JVM tests**, zero failures/errors/skips. Added 77 tests: 36 controller
+coordination, 22 point resolver, 17 lifecycle/recorder integration and 2 diagnostic
+capture cancellation tests. The prior 297 remain covered; only the obsolete event-path
+test described above changed expectation. All 81 Chrome/teaching correlation tests pass.
+Debug assembly succeeded; lint reports no issues found. Production-source searches
+found zero uses of performAction, dispatchGesture, performClick, performLongClickAndStartDrag,
+requestDragging, requestTouchExploration or setMotionEventSources. The sole motion
+callback is nested TouchInteractionController.Callback.onMotionEvent; there is no
+AccessibilityService.onMotionEvent override. requestDelegating is the only controller
+control request. No physical test, commit or push was performed by the agent.

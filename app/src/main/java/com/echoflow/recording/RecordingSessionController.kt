@@ -26,6 +26,8 @@ class RecordingSessionController(
     private var uncertaintyExpired = false
     private var correlator: TeachingInteractionCorrelator? = null
     private var touch: TeachingTouchEpisodeTracker? = null
+    private var probeDiagnostics: ProbeDiagnostics? = null
+    private val teachingListeners = mutableSetOf<TeachingListener>()
     private data class Key(val resourceId: String?, val className: String?, val bounds: NodeBounds, val path: List<Int>)
     private data class Pending(var action: RecordedAction, val key: Key, val startMs: Long, var lastMs: Long)
     private data class Awaiting(val actionId: String, val beforeSnapshotId: String, val revision: Long, val eventEpochMs: Long)
@@ -37,26 +39,36 @@ class RecordingSessionController(
 
     init { sessions.addSessionListener(sessionChanged) }
 
-    @Synchronized fun start(): Boolean {
+    @Synchronized fun addTeachingListener(listener: TeachingListener) { teachingListeners.add(listener) }
+    @Synchronized fun removeTeachingListener(listener: TeachingListener) { teachingListeners.remove(listener) }
+
+    @Synchronized fun start(experimentalProbe: Boolean = false): Boolean {
         val active = sessions.state() as? AccessibilitySessionState.Active
         if (active == null || active.targetPackage == ownPackage) {
             diagnostic = RecordingDiagnostic.NO_OBSERVATION_SESSION
             return false
         }
+        if (isTeaching()) stop()
         bound = active; traceId = UUID.randomUUID().toString(); startedAt = epochMs(); endedAt = null
         actions.clear(); pending = null; awaiting = null; lastClick = null; diagnostic = null
         counters = TeachingCounters(); contextLost = false; uncertainUntil = null; uncertaintyExpired = false
         touch?.stop()
         touch = TeachingTouchEpisodeTracker(active.sessionId, active.targetPackage)
+        probeDiagnostics = null
         correlator?.close()
         correlator = TeachingInteractionCorrelator(active.sessionId, active.targetPackage, correlationLimits, counters::correlation)
         state = if (currentSnapshot() != null) RecordingState.RECORDING else RecordingState.WAITING_FOR_TARGET_SNAPSHOT
+        teachingListeners.toList().forEach { it.changed(TeachingLifecycle.Started(traceId!!, active, experimentalProbe)) }
         return true
     }
 
-    @Synchronized fun stop() {
+    @Synchronized fun stop(reason: TeachingStopReason = TeachingStopReason.TEACHING_STOPPED) {
         touch?.stop()
-        if (isTeaching()) { correlator?.close(); correlator = null; uncertainUntil = null; uncertaintyExpired = false; flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED }
+        if (isTeaching()) {
+            correlator?.close(); correlator = null; uncertainUntil = null; uncertaintyExpired = false
+            flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED
+            teachingListeners.toList().forEach { it.changed(TeachingLifecycle.Stopped(reason)) }
+        }
     }
 
     @Synchronized fun acceptsEvents(sessionId: String): Boolean {
@@ -70,7 +82,17 @@ class RecordingSessionController(
             startedAtEpochMs = startedAt, endedAtEpochMs = endedAt,
             actions = frozen(actions + listOfNotNull(pending?.action))) }
         return RecordingView(state, bound?.sessionId, bound?.targetPackage, trace,
-            if (pending == null) 0 else 1, diagnostic, counters.snapshot(), touch?.view(nowMs()))
+            if (pending == null) 0 else 1, diagnostic, counters.snapshot(), touch?.view(nowMs()), probeDiagnostics)
+    }
+
+    @Synchronized fun updateProbeDiagnostics(teachingId: String, value: ProbeDiagnostics) {
+        if (traceId == teachingId) probeDiagnostics = value
+    }
+    @Synchronized fun discardProbeEvidence() { touch?.discardEvidence() }
+    /** This is synchronous and receives no point, event, or platform object. */
+    @Synchronized fun probeSnapshot(sessionId: String): AccessibilitySnapshot? {
+        invalidateSessionIfNeeded()
+        return if (isTeaching() && bound?.sessionId == sessionId) currentSnapshot() else null
     }
 
     /** System boundaries bypass package/source expectations and all action-producing recorder paths. */
@@ -93,10 +115,8 @@ class RecordingSessionController(
         if (!isTeaching()) return
         val active = bound ?: return
         if (event.sessionId != active.sessionId) return
-        if (event.trigger == SnapshotTrigger.TOUCH_INTERACTION_START || event.trigger == SnapshotTrigger.TOUCH_INTERACTION_END) {
-            onTouchBoundary(event.sessionId, event.trigger, event.notificationTimeMs, currentSnapshot() != null, event.receivedAtEpochMs)
-            return
-        }
+        // Controller boundaries enter only through onTouchBoundary, never AccessibilityEvent delivery.
+        if (event.trigger == SnapshotTrigger.TOUCH_INTERACTION_START || event.trigger == SnapshotTrigger.TOUCH_INTERACTION_END) return
         touch?.semantic(event.trigger, event.packageName == active.targetPackage, event.notificationTimeMs, nowMs())
         counters.raw(event.trigger)
         counters.context(when (event.packageName) {
@@ -357,7 +377,7 @@ class RecordingSessionController(
     }
     private fun invalidateSessionIfNeeded() {
         val active = bound ?: return
-        if (isTeaching() && !sessions.isCurrent(active)) { stop(); diagnostic = RecordingDiagnostic.OBSERVATION_CHANGED }
+        if (isTeaching() && !sessions.isCurrent(active)) { stop(TeachingStopReason.OBSERVATION_CHANGED); diagnostic = RecordingDiagnostic.OBSERVATION_CHANGED }
     }
     private fun structuralNode(node: UiNodeDescriptor) = node.copy(text = null, contentDescription = null,
         siblingTexts = emptyList(), childIndexPath = frozen(node.childIndexPath),

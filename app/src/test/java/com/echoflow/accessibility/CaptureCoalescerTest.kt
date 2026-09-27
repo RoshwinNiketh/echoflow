@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CaptureCoalescerTest {
+    @Test fun probeDisarmCancelsDiagnosticCaptureIncludingDequeuedTimer() {
+        policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
+        val dequeued = clock.tasks.single().action
+        policy.cancelDiagnosticPending(); dequeued(); clock.advance(300)
+        assertTrue(captured.isEmpty()); assertEquals(0, clock.pendingCount)
+    }
+    @Test fun probeDisarmPreservesPendingOrdinaryCapture() {
+        event(); clock.advance(10); event()
+        policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
+        policy.cancelDiagnosticPending(); clock.advance(300)
+        assertEquals(2, captured.size); assertEquals(SnapshotTrigger.WINDOW_CONTENT_CHANGED, captured.last().trigger)
+    }
     @Test fun touchEndWaitsForSettleWithoutBlockingOrRepeating() {
         policy.onEvent(active, SnapshotTrigger.TOUCH_INTERACTION_END, null, 150)
         assertEquals(0, captured.size); assertEquals(1, clock.pendingCount)
