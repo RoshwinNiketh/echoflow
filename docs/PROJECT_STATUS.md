@@ -262,3 +262,42 @@ lint reports no issues found. Source searches found no performAction( or dispatc
 implementation. No physical-device validation, commit or push was performed by the
 agent. F6 remains unresolved; T1-T14 and B1 are not marked passed. Next: repeat this exact no-scroll Chrome trial on-device and
 inspect the new fixed counters before broadening the implementation.
+
+## EXPERIMENT: accessibility-overlay one-shot tap proxy
+
+Owner-reported follow-up evidence: Chrome conservative null-source correlation can
+record CLICK; SET_TEXT remains unavailable. Zomato exposed no target CLICK/TEXT or
+usable focus/selection evidence in the reported search trial, no editable episode,
+and VIEW_SCROLLED notifications despite no deliberate scrolling. These notifications
+are not proof of physical scrolling. The separate TouchInteractionController trial
+observed DOWN and successful delegation/point resolution, but changed Zomato's visible
+UI state. That approach was rejected because physical UI fidelity was not proven.
+
+This branch (`exp/teaching-overlay-proxy`, base d9ebce8) implements a separate debug,
+explicitly opted-in, one-shot accessibility-overlay experiment. It imports neither
+prior touch experiment. The overlay consumes one physical tap, resolves it against an
+existing complete current target snapshot, removes itself and forwards once through
+dispatchGesture. It retains only structural diagnostics, not coordinates or content,
+and synthesizes no RecordedAction. Teaching must be stopped; a reservation blocks
+restarting teaching during the experiment so the stopped trace stays unchanged.
+
+To try on a device: use a debug build on API 30+, start target observation, stop
+teaching, check the experimental opt-in and press Arm one tap. Switch to the target;
+the overlay appears only after current complete target evidence. Tap one central
+control with the keyboard hidden, within 30 seconds. Inspect forwarded/failed status,
+resolution counters, and before/after structural booleans back in EchoFlow. Manually
+opt in and arm again for another attempt. Cancel and observation/service stop clean
+up pending work. This is an evaluation procedure, not a recorded device result.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+passes with **320 JVM tests**, zero failures/errors/skips: the original **238** tests
+remain passing, plus **82** new tests (57 coordinator/lifecycle/order/privacy tests,
+25 resolver/structural-evidence tests). Debug assembly passes; lint reports no issues.
+Tests include recorder mutual exclusion and unchanged serialized stopped traces.
+Android window/input behavior is not proven by these pure tests. No device test,
+commit or push was performed. F6 remains **NOT PASSED**. T1-T14 remain **NOT TESTED**.
+
+Next: compare normal versus proxy taps on the same Zomato control, checking visible
+UI fidelity, exactly one response, overlay removal, callback outcome and fresh after
+evidence. Record device/OS/app versions, date and repetitions. Do not infer teaching
+actions or broaden dispatch until this physical experiment is evaluated.

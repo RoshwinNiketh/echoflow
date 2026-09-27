@@ -48,7 +48,7 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             childIndexPath = emptyList(), inputType = inputType, focusable = node.isFocusable,
             selected = node.isSelected, checked = node.isChecked,
             supportedActions = actions.take(limits.maxActionsPerNode).map { it.id },
-        ), clipped, actions.size > limits.maxActionsPerNode)
+        ), clipped, actions.size > limits.maxActionsPerNode, inputFocused = if (sensitive) null else node.isFocused)
     }
 
     @Suppress("DEPRECATION")

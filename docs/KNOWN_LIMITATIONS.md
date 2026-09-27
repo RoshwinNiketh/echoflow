@@ -5,7 +5,7 @@ lint checks. The project owner reports physical snapshot feasibility on YouTube,
 Zomato and Amazon; see PROJECT_STATUS.md. Recorder event fidelity (F6), selector
 stability (F3), credential detection (F8), bonuses and Samsung T1–T14 are not validated.
 
-- No replay/action dispatch, synthesis, persistence/database, speech, network,
+- No production replay/action dispatch (the debug tap-proxy exception is described below), synthesis, persistence/database, speech, network,
   Gemini client, local inference, screenshots or cross-app workflow generalization.
 - No credential/payment/OTP detector or enforcement gate. Password flags and recognized
   input types are redacted; a mislabeled custom widget or a mirrored secret in an
@@ -144,3 +144,46 @@ foreign=45, uncertain=9, recovered=0. No physical success is claimed for the cor
   SET_TEXT stays omitted. No event.text, polling loop or heuristic text guess was added.
 - F6 remains unresolved and Samsung T1-T14 remain NOT TESTED. Repeat the same physical
   scenario with the updated context, scroll-suppression and action-boundary counters.
+
+## EXPERIMENT: overlay tap proxy limitations
+
+- The service has one explicitly opted-in debug physical-tap dispatch path; there is
+  still no production replay. TouchInteractionController was rejected after the owner
+  observed altered Zomato UI. Accessibility-overlay fidelity is also unproven until
+  physical testing. JVM success does not establish normal-tap equivalence.
+- The experiment requires API 30+, default display, active observation, stopped
+  teaching and a complete CURRENT target snapshot. minSdk remains 26. Waiting for the
+  target is included in the 30-second lifetime; there is no overlay while waiting.
+- Only a single short tap is supported. Movement, long hold, multiple pointers or
+  malformed input consumes/aborts the attempt without forwarding. The first tap of a
+  double tap can be forwarded; double-tap semantics are not implemented. The overlay
+  intentionally intercepts the physical sequence rather than forwarding raw events.
+- Keyboard-visible, magnified, rotated/resized, system-edge/navigation/bar/cutout
+  interactions fail closed. API 33+ additionally requires a readable unit-scale
+  fullscreen magnification configuration; window magnification mode is rejected.
+  A conservative 24 dp interior margin may reject legitimate edge controls.
+- Dispatch is one synthetic 60 ms tap, not an exact reproduction of hardware timing.
+  Callback completion does not prove which application handler consumed it, nor that
+  Zomato reacted identically. Target context checks and snapshots are not atomic with
+  OS input delivery; the target may change after the final check. An already accepted
+  OS gesture cannot be retracted by stopping observation; its late result is ignored.
+- The 30-second watchdog, 700 ms tap bound, 200 ms settling delay and two-second
+  callback/after deadline are checked on the service thread. Blocking Android IPC or
+  a stalled main thread can delay cleanup; these are not hard real-time guarantees.
+  Physical latency and overlay/inset behavior still need measurement.
+- Removal must be confirmed before dispatch. Failure prevents injection and triggers
+  non-touchable/removal cleanup, with service disable as a last resort; re-enabling
+  accessibility may then be necessary. No Android removal-failure behavior is claimed
+  device-validated. Unconfirmed cleanup blocks re-arming.
+- Resolution may be ambiguous/unresolved/sensitive while the physical tap is still
+  forwarded once. Sensitive nodes are excluded from retained candidates and structural
+  comparison. This experiment does not implement credential detection or authorize
+  future replay. Resource IDs/classes are structural metadata, not durable selectors.
+- Structural projections omit bounds and labels. Geometry-only/content-only changes
+  can be invisible to comparison. Focus means input focus, not accessibility focus;
+  custom widgets may expose no usable focus state. A complete after snapshot may not
+  arrive before the bound. No after evidence is accepted for cancelled/rejected taps.
+- No coordinates, content, event objects or tree history enter diagnostic DTOs, UI,
+  traces, serialization, persistence or network. Coordinates are transient through
+  gesture construction; no RecordedAction is synthesized. Process death loses all
+  experiment state. F6 remains NOT PASSED; T1-T14 remain NOT TESTED.

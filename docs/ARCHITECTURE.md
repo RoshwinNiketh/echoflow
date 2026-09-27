@@ -42,8 +42,10 @@ validation. Never execute raw model text or relax parsing to accommodate poor ou
 - Learned flows must eventually persist with versioning, deletion and privacy policy.
 
 The service declares window content, view IDs, relevant events and gesture capability.
-It captures only during an explicit session and performs no dispatch. Capability is not
-authorization. No INTERNET or microphone permission exists; backup is disabled.
+It captures only during an explicit session. Dispatch is limited to the explicitly
+opted-in debug one-shot physical-tap experiment described below; snapshot and recorder
+paths never dispatch. Capability is not authorization. No INTERNET or microphone
+permission exists; backup is disabled.
 
 Inspectable learned steps do not imply manual confirmation before every replay step.
 requiresUserConfirmation defaults false and is independent of the mandatory credential
@@ -281,3 +283,64 @@ CLICK_FINALIZED_AT_ACTION_BOUNDARY and EDITABLE_TEXT_UNAVAILABLE. Existing gener
 summary rendering displays them without new UI structure. The confirmed-departure
 counter now increments on transition to PACKAGE_MISMATCH rather than every repeated
 foreign notification; recovery counters still count successful metadata probes.
+
+## EXPERIMENT: one-shot accessibility-overlay tap proxy
+
+The `exp/teaching-overlay-proxy` branch starts at d9ebce8. It does not import the
+system touch-boundary or TouchInteractionController experiments. The owner rejected
+TouchInteractionController because Zomato's visible UI differed with the probe enabled;
+physical UI fidelity was not proven. The accessibility-overlay alternative is under
+evaluation, not established as behaviorally transparent.
+
+Only EchoFlowAccessibilityService owns WindowManager, the transparent View touch
+callback and gesture dispatch. The Activity sends arm/cancel commands and reads safe
+DTOs through OverlayProxyControl; it never owns an overlay. The pure OverlayTapProxy
+coordinator uses small platform/scheduler ports; ProxyPointResolver and structural
+comparison operate only on normalized snapshot data. No extra tree walker exists.
+
+A debuggable build, API 30+, explicit unchecked opt-in and active observation are
+required. minSdk stays 26. Teaching and the proxy are mutually exclusive: a temporary
+recorder reservation prevents Start Teaching until the proxy finishes, and an active
+teaching session prevents arming. A stopped trace remains unchanged. Existing recorder
+correlation, credential plans, Flow/RecordedTrace and AI schemas remain unchanged.
+
+Arming waits for a complete CURRENT exact-target same-session snapshot before adding
+an overlay, allowing the user to switch from EchoFlow normally. Waiting is included in
+one non-extending 30-second lifetime. The window uses TYPE_ACCESSIBILITY_OVERLAY,
+FLAG_NOT_FOCUSABLE | FLAG_LAYOUT_IN_SCREEN, transparent/translucent pixels,
+SOFT_INPUT_ADJUST_NOTHING and cutout mode NEVER. It is hidden from accessibility,
+contains no visual payload, and consumes the original physical sequence.
+
+A single pointer DOWN/UP must stay within ViewConfiguration touch slop and 700 ms;
+movement, cancellation, multiple pointers, malformed sequences or context loss abort.
+Only the default display's safe interior is supported. IME visibility, magnification,
+rotation/display changes and system gesture/bar/cutout regions fail closed. A valid
+point is resolved before confirmed immediate window removal. Only then is one 60 ms
+GestureDescription dispatched; coordinates are cleared after gesture construction.
+There is no retry or pass-through of the original tap. Removal failure prevents
+injection, attempts non-touchable/removal cleanup, and disables the service as a last
+resort. Unconfirmed cleanup blocks re-arming.
+
+Resolution requires exact package, visible/enabled nodes and containing bounds. It
+prefers editable/clickable nodes, then other actionable nodes, with deterministic
+nested descendant preference. Unrelated overlaps are ambiguous. Sensitive candidates
+are never retained. Ambiguous, unresolved or sensitive taps may still be forwarded
+once for the explicitly authorized physical-fidelity experiment; this is not a general
+execution or credential-safety mechanism and creates no RecordedAction.
+
+Before evidence is a minimized structural projection of a complete current snapshot.
+Only a completed gesture callback schedules a 200 ms settle delay, then requests a
+capture through the existing CaptureCoalescer. After evidence requires a fresh snapshot
+beyond the request-time snapshot-ID fence, complete and current for the same target
+and session. A two-second callback/after deadline and the overall lifetime bound the
+wait. Cancellation, rejected dispatch or unknown/foreign context cannot establish
+successful after evidence. Late callbacks are invalidated by a generation token.
+
+Comparison reports screen/tree change, unique focused/editable-focused nodes after,
+and newly present editable nodes. Input focus is a nonserialized snapshot sidecar;
+no persisted schema changes. Safe candidates retain package/resource ID/class,
+clickable/editable flags and child path, without bounds, labels or descriptions.
+Coordinates exist only in the pending tap and temporary gesture construction, never
+in DTOs, UI, traces, logs, serialization, storage or network. Platform event objects
+remain callback-scoped. Diagnostics are fixed counters and one safe result, lost on
+process death. F6 remains NOT PASSED; Samsung T1-T14 remain NOT TESTED.

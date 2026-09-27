@@ -12,7 +12,8 @@ internal interface SnapshotNode : AutoCloseable {
     fun child(index: Int): SnapshotNode?
 }
 
-internal data class NodeRead(val values: UiNodeDescriptor, val textClipped: Boolean = false, val actionsClipped: Boolean = false)
+internal data class NodeRead(val values: UiNodeDescriptor, val textClipped: Boolean = false, val actionsClipped: Boolean = false,
+    val inputFocused: Boolean? = null)
 
 /** One canonical walker; no handle leaves capture, and no platform connection is owned here. */
 class AccessibilitySnapshotEngine(
@@ -42,6 +43,7 @@ class AccessibilitySnapshotEngine(
         val timestamp = epochMs()
         val reasons = linkedSetOf<IncompleteReason>()
         val nodes = mutableListOf<UiNodeDescriptor>()
+        val inputFocus = linkedMapOf<String, Boolean>()
         val stack = ArrayDeque<Frame>()
         var visited = 0
         var maxDepth = 0
@@ -82,6 +84,7 @@ class AccessibilitySnapshotEngine(
                     childIndexPath = path, className = value.className?.take(limits.maxTextLength),
                     viewIdResourceName = value.viewIdResourceName?.take(limits.maxTextLength)), limits)
                 nodes.add(node)
+                if (!SnapshotPrivacy.isSensitive(node.password, node.inputType)) read.inputFocused?.let { inputFocus[id] = it }
                 // Read child count separately: failure should preserve this node and all other branches.
                 val children = try { handle.childCount.coerceAtLeast(0) } catch (_: RuntimeException) {
                     reasons.add(IncompleteReason.CHILD_UNAVAILABLE); 0
@@ -150,7 +153,7 @@ class AccessibilitySnapshotEngine(
             contextualNodes.count { it.clickable || it.editable || it.scrollable }, contextualNodes.count { it.editable })
         val snapshot = AccessibilitySnapshot(UUID.randomUUID().toString(), session.sessionId, timestamp,
             session.targetPackage, foreground ?: session.targetPackage, windowClass, trigger,
-            contextualNodes, pruned, signature, metrics)
+            contextualNodes, pruned, signature, metrics, java.util.Collections.unmodifiableMap(inputFocus))
         return finish(CaptureResult(if (snapshot.incomplete) CaptureStatus.TRUNCATED else CaptureStatus.SUCCESS, snapshot))
     }
 }

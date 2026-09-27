@@ -3,6 +3,9 @@ package com.echoflow
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
+import android.content.pm.ApplicationInfo
+import android.view.View
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -10,6 +13,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -18,6 +22,7 @@ import com.echoflow.accessibility.AccessibilityObservation
 import com.echoflow.accessibility.AccessibilitySessionState
 import com.echoflow.accessibility.EchoFlowAccessibilityService
 import com.echoflow.accessibility.SnapshotPolicies
+import com.echoflow.accessibility.OverlayProxyControl
 import com.echoflow.recording.TeachingRecording
 import com.echoflow.recording.RecordingState
 
@@ -30,6 +35,8 @@ class MainActivity : Activity() {
     private lateinit var start: Button
     private lateinit var recordingSummary: TextView
     private lateinit var teachingDiagnostics: TextView
+    private lateinit var proxySummary: TextView
+    private lateinit var armProxy: Button
     private val recorder by lazy { TeachingRecording.get(packageName) }
     private val refresh = object : Runnable {
         override fun run() { render(); handler.postDelayed(this, 500) }
@@ -87,6 +94,29 @@ class MainActivity : Activity() {
             addView(recordingSummary)
             teachingDiagnostics = TextView(this@MainActivity)
             addView(teachingDiagnostics)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) View.VISIBLE else View.GONE
+                val optIn = CheckBox(this@MainActivity).apply {
+                    setText(R.string.proxy_opt_in); isChecked = false; isSaveEnabled = false
+                }
+                addView(optIn)
+                addView(TextView(this@MainActivity).apply { setText(R.string.proxy_instructions) })
+                armProxy = Button(this@MainActivity).apply {
+                    setText(R.string.proxy_arm)
+                    setOnClickListener {
+                        if (optIn.isChecked) { optIn.isChecked = false; OverlayProxyControl.request(true) }
+                        render()
+                    }
+                }
+                addView(armProxy)
+                addView(Button(this@MainActivity).apply {
+                    setText(R.string.proxy_cancel)
+                    setOnClickListener { OverlayProxyControl.request(false); render() }
+                })
+                proxySummary = TextView(this@MainActivity)
+                addView(proxySummary)
+            })
             addView(Button(this@MainActivity).apply {
                 setText(R.string.open_accessibility_settings)
                 setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -108,6 +138,9 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        val proxy = OverlayProxyControl.view()
+        armProxy.isEnabled = Build.VERSION.SDK_INT >= 30 && OverlayProxyControl.available() && !proxy.busy
+        proxySummary.text = getString(R.string.proxy_diagnostics, proxy.display())
         val enabled = serviceEnabled()
         start.isEnabled = enabled
         val state = sessions.state()

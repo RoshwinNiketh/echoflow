@@ -14,6 +14,14 @@ class RecordingSessionController(
     private val correlationLimits: CorrelationLimits = CorrelationLimits(),
 ) : AutoCloseable {
     private var state = RecordingState.IDLE
+    private var diagnosticProxyReserved = false
+    /** Mutual exclusion prevents both existing and injected semantic paths from changing a trace. */
+    @Synchronized fun reserveDiagnosticProxy(): Boolean {
+        if (isTeaching() || diagnosticProxyReserved) return false
+        diagnosticProxyReserved = true
+        return true
+    }
+    @Synchronized fun releaseDiagnosticProxy() { diagnosticProxyReserved = false }
     private var bound: AccessibilitySessionState.Active? = null
     private var traceId: String? = null
     private var startedAt = 0L
@@ -37,6 +45,7 @@ class RecordingSessionController(
     init { sessions.addSessionListener(sessionChanged) }
 
     @Synchronized fun start(): Boolean {
+        if (diagnosticProxyReserved) return false
         val active = sessions.state() as? AccessibilitySessionState.Active
         if (active == null || active.targetPackage == ownPackage) {
             diagnostic = RecordingDiagnostic.NO_OBSERVATION_SESSION

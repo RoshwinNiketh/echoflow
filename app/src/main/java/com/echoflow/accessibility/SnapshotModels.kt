@@ -71,6 +71,8 @@ class AccessibilitySnapshot internal constructor(
     val prunedNodes: List<UiNodeDescriptor>,
     val screenSignature: ScreenSignature,
     val metrics: SnapshotMetrics,
+    /** Capture-local focus observations; deliberately outside serialized node/trace schemas. */
+    val inputFocus: Map<String, Boolean> = emptyMap(),
 ) {
     val incomplete: Boolean get() = metrics.truncated
 }
