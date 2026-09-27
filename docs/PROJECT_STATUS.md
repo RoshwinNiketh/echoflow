@@ -301,3 +301,49 @@ Next: compare normal versus proxy taps on the same Zomato control, checking visi
 UI fidelity, exactly one response, overlay removal, callback outcome and fresh after
 evidence. Record device/OS/app versions, date and repetitions. Do not infer teaching
 actions or broaden dispatch until this physical experiment is evaluated.
+
+
+## Overlay lifecycle correction after API-36 Zomato trial
+
+Owner-reported physical evidence on an Android API-36 device: arm attempts=1,
+overlay armed=1, add failures=0, then status=CONTEXT_LOST before the first physical
+touch. TOUCH_DOWN=0, TOUCH_UP=0, POINT_UNIQUE=0, removal-before-dispatch=0,
+gesture dispatch attempts=0 and gesture completed=0. The subsequent ordinary tap
+opened Zomato Search with its keyboard because the proxy had already removed its
+overlay. This does not demonstrate forwarding or behavioral equivalence: both remain
+UNTESTED. Device model, OS build, Zomato version, test date and repetitions were not
+provided with this report. No agent-run physical test is claimed.
+
+The experimental lifecycle now requires 400 ms of available complete CURRENT target
+evidence before installation, with another session/package/context/completeness and
+deadline check at expiry. Capture/context notifications cancel the gate on uncertainty;
+there is no polling. A pre-DOWN transient loss immediately removes the intercepting
+window and returns to WAITING_FOR_TARGET, retaining the recorder reservation and the
+original absolute 30-second deadline. Recovery must pass a fresh stability interval.
+At most three installations are permitted; a fourth ends TARGET_UNSTABLE. Confirmed
+departure and observation stop/replacement terminate. After DOWN, context loss ends
+CONTEXT_LOST_DURING_TAP without recovery or dispatch retry.
+
+Developer diagnostics include stability started/cancelled/confirmed, re-arm wait,
+transient removal, install count, TARGET_UNSTABLE and CONTEXT_LOST_DURING_TAP. Waiting
+states have no overlay. Existing snapshot validation, teaching exclusion, one-shot
+dispatch, coordinate privacy and zero RecordedAction behavior remain unchanged.
+F6 remains NOT PASSED; Samsung T1-T14 remain NOT TESTED. Repeat the physical trial to
+check stable installation and first-touch delivery before judging tap equivalence.
+
+Initial activation is deliberately distinct from departure after acquisition: while
+EchoFlow is foreground and no valid target snapshot has yet been acquired, the attempt
+waits without an overlay so the user can switch apps. This initial wait shares the
+same absolute deadline and reservation. After the first valid target snapshot, any
+confirmed DEPARTED result is terminal, including during stability/recovery waiting.
+The user explicitly selected this initial-switch behavior; target validation for
+installation and forwarding is unchanged.
+
+Validation after the lifecycle correction: all **346 JVM tests** pass with zero
+failures/errors/skips, including 26 new lifecycle regressions and all original 320
+tests. Existing proxy timing fixtures now account for the 400 ms gate; the Chrome
+correlation suite is unchanged. `gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+:app:lintDebug --offline --console=plain` succeeds using cached dependencies. Debug
+assembly passes and lint reports no issues. Source checks find one experimental
+dispatchGesture call and none of the prohibited node-action, controller, raw-motion
+or application-overlay APIs. No commit, push or new physical test was performed.

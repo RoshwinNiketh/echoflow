@@ -187,3 +187,35 @@ foreign=45, uncertain=9, recovered=0. No physical success is claimed for the cor
   traces, serialization, persistence or network. Coordinates are transient through
   gesture construction; no RecordedAction is synthesized. Process death loses all
   experiment state. F6 remains NOT PASSED; T1-T14 remain NOT TESTED.
+
+
+## Physical pre-touch instability and bounded recovery
+
+The owner reports one API-36 Zomato attempt that armed once with no add failure, then
+lost context before TOUCH_DOWN (zero touch input and zero gesture dispatch attempts).
+The later normal Search tap happened after removal. Proxy forwarding and behavioral
+equivalence remain UNTESTED; F6 remains NOT PASSED and T1-T14 remain NOT TESTED.
+
+The new 400 ms stability interval is a prototype default, not a device-validated
+threshold. It uses canonical capture/context notifications and a final current-target
+probe; it cannot prove continuous ownership between observations. An absent/partial
+snapshot cannot authorize installation. No overlay remains during target/stability
+waiting. Transient pre-touch loss retains the attempt only after successful removal;
+confirmed departure, session change and post-DOWN loss remain terminal.
+
+Recovery never renews the absolute 30-second deadline. Three overlay installations
+are the maximum; further churn ends TARGET_UNSTABLE. The 30-second deadline and
+stability callbacks still depend on the service thread and non-preemptible platform
+calls. A user tap during a waiting interval is ordinary app input and is not captured
+or replayed by the proxy. Removing an overlay after DOWN aborts the consumed sequence;
+there is no replacement gesture. Physical cleanup, overlay stability and input fidelity
+still require device evidence. No recorder correlation or target-window policy was
+relaxed by this lifecycle change.
+
+Initial activation is deliberately distinct from departure after acquisition: while
+EchoFlow is foreground and no valid target snapshot has yet been acquired, the attempt
+waits without an overlay so the user can switch apps. This initial wait shares the
+same absolute deadline and reservation. After the first valid target snapshot, any
+confirmed DEPARTED result is terminal, including during stability/recovery waiting.
+The user explicitly selected this initial-switch behavior; target validation for
+installation and forwarding is unchanged.

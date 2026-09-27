@@ -66,10 +66,12 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         override fun observation() = (sessions.state() as? AccessibilitySessionState.Active)?.takeIf { it.targetPackage != packageName }
         override fun reserveRecorder() = recorder.reserveDiagnosticProxy()
         override fun releaseRecorder() = recorder.releaseDiagnosticProxy()
-        override fun snapshot(session: AccessibilitySessionState.Active): AccessibilitySnapshot? {
-            if (!sessions.isCurrent(session)) return null
+        override fun evidence(session: AccessibilitySessionState.Active): ProxyTargetEvidence {
+            if (!sessions.isCurrent(session)) return ProxyTargetEvidence(TargetContext.UNCERTAIN, null)
+            var context = TargetContext.UNCERTAIN
             var snapshot: AccessibilitySnapshot? = null
             withTargetWindow(session.targetPackage) { decision, _ ->
+                context = decision.context
                 if (decision.context == TargetContext.CURRENT) {
                     val result = sessions.repository.read().latestResult
                     if (result?.status == CaptureStatus.SUCCESS) snapshot = result.snapshot?.takeIf {
@@ -78,7 +80,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            return snapshot
+            return ProxyTargetEvidence(context, snapshot)
         }
         @SuppressLint("ClickableViewAccessibility") // Input proxy hidden from accessibility; semantic view clicks are intentionally forbidden.
         override fun addOverlay() {
@@ -287,7 +289,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
             sessions.packageMismatch(active, null, trigger, System.currentTimeMillis())
         else CaptureResult(CaptureStatus.WINDOW_UNAVAILABLE).also { sessions.publish(active, it) }
         recorder.onCapture(result)
-        tapProxy?.refresh()
+        tapProxy?.contextChanged(decision.context)
     }
 
     /** All roots/windows stay in this synchronous scope. Foreign roots get package/ID reads only. */

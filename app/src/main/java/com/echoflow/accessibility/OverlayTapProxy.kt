@@ -2,15 +2,17 @@ package com.echoflow.accessibility
 
 import java.util.Collections
 
-enum class ProxyStatus { IDLE, WAITING_FOR_TARGET, ARMED, DISPATCHING, WAITING_AFTER, COMPLETED,
-    UNSUPPORTED, NO_OBSERVATION, TEACHING_ACTIVE, CONTEXT_LOST, NOT_A_TAP, UNSAFE_REGION,
+enum class ProxyStatus { IDLE, WAITING_FOR_TARGET, WAITING_FOR_TARGET_STABILITY, ARMED, DISPATCHING, WAITING_AFTER, COMPLETED,
+    TARGET_UNSTABLE, CONTEXT_LOST_DURING_TAP, UNSUPPORTED, NO_OBSERVATION, TEACHING_ACTIVE, CONTEXT_LOST, NOT_A_TAP, UNSAFE_REGION,
     ADD_FAILED, REMOVE_FAILED, DISPATCH_REJECTED, CANCELLED, TIMEOUT, STOPPED, ERROR }
 enum class ProxyCounter { OVERLAY_ARM_ATTEMPTS, OVERLAY_ARMED, OVERLAY_ADD_FAILED,
     TOUCH_DOWN, TOUCH_UP, TOUCH_CANCEL, MOVEMENT_ABORT, MULTITOUCH_ABORT, TIMEOUT,
     POINT_UNIQUE, POINT_AMBIGUOUS, POINT_UNRESOLVED, POINT_SENSITIVE_REJECTED,
     OVERLAY_REMOVED_BEFORE_DISPATCH, GESTURE_DISPATCH_ATTEMPTED, GESTURE_DISPATCH_ACCEPTED,
     GESTURE_DISPATCH_REJECTED, GESTURE_COMPLETED, GESTURE_CANCELLED, AFTER_CAPTURE_REQUESTED,
-    AFTER_CAPTURE_AVAILABLE, SCREEN_CHANGED, CLEANUP_FAILURE }
+    AFTER_CAPTURE_AVAILABLE, SCREEN_CHANGED, CLEANUP_FAILURE, TARGET_STABILITY_STARTED,
+    TARGET_STABILITY_CANCELLED, TARGET_STABILITY_CONFIRMED, OVERLAY_REARM_WAIT,
+    OVERLAY_REMOVED_FOR_TRANSIENT_CONTEXT, OVERLAY_INSTALL_COUNT, TARGET_UNSTABLE, CONTEXT_LOST_DURING_TAP }
 data class ProxyDiagnostics(val armed: Boolean, val busy: Boolean, val status: ProxyStatus,
     val counters: Map<ProxyCounter, Long>, val candidate: ProxyCandidate?, val beforeId: String?,
     val afterId: String?, val comparison: ProxyComparison?) {
@@ -25,12 +27,13 @@ data class ProxyDiagnostics(val armed: Boolean, val busy: Boolean, val status: P
 }
 internal enum class ProxyTouch { DOWN, MOVE, UP, CANCEL, MULTI, OTHER }
 internal fun interface ProxyGesture { fun dispatch(done: (Boolean) -> Unit): Boolean }
+internal data class ProxyTargetEvidence(val context: TargetContext, val snapshot: AccessibilitySnapshot?)
 internal interface OverlayProxyPort {
     fun supported(): Boolean
     fun observation(): AccessibilitySessionState.Active?
     fun reserveRecorder(): Boolean
     fun releaseRecorder()
-    fun snapshot(session: AccessibilitySessionState.Active): AccessibilitySnapshot?
+    fun evidence(session: AccessibilitySessionState.Active): ProxyTargetEvidence
     fun addOverlay()
     fun removeOverlay(): Boolean
     fun emergencyCleanup()
@@ -42,8 +45,9 @@ internal interface OverlayProxyPort {
 /** One consumed physical tap, one forwarding attempt. No Android objects, histories or action recorder. */
 internal class OverlayTapProxy(private val port: OverlayProxyPort, private val scheduler: CaptureScheduler,
     private val now: () -> Long, private val slop: Float, private val publish: (ProxyDiagnostics) -> Unit,
-    private val lifetimeMs: Long = 30_000, private val tapMs: Long = 700) {
-    init { require(slop > 0 && lifetimeMs in 1..30_000 && tapMs in 1..700) }
+    private val lifetimeMs: Long = 30_000, private val tapMs: Long = 700,
+    private val stabilityMs: Long = 400, private val maxOverlayInstallsPerAttempt: Int = 3) {
+    init { require(slop > 0 && lifetimeMs in 1..30_000 && tapMs in 1..700 && stabilityMs in 300..500 && maxOverlayInstallsPerAttempt in 1..3) }
     // The only retained raw point; cleared before gesture dispatch and on every cleanup path.
     private data class PendingTap(val x: Float, val y: Float, val time: Long, val receipt: Long, val pointer: Int)
     private var pending: PendingTap? = null
@@ -54,6 +58,12 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     private var busy = false
     private var ticket = 0L
     private var deadline = 0L
+    private var stability: ScheduledCapture? = null
+    private var stabilityGeneration = 0L
+    private var stabilityUntil = 0L
+    private var installs = 0
+    private var touchStarted = false
+    private var targetAcquired = false
     private var lifetime: ScheduledCapture? = null
     private var stageTimer: ScheduledCapture? = null
     private var settle: ScheduledCapture? = null
@@ -73,7 +83,29 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
         !it.incomplete && it.sessionId == session?.sessionId && it.targetPackage == session?.targetPackage &&
             it.foregroundPackage == session?.targetPackage && it.nodes.size <= 5_000 && it.nodes.all { n -> n.packageName == it.targetPackage }
     }
-    private fun current(): AccessibilitySnapshot? = session?.takeIf { port.observation() == it }?.let { valid(port.snapshot(it)) }
+    private fun current(): AccessibilitySnapshot? = session?.takeIf { port.observation() == it }?.let {
+        val evidence = port.evidence(it)
+        if (evidence.context == TargetContext.CURRENT) valid(evidence.snapshot) else null
+    }
+    private fun cancelStability() {
+        if (stability != null) count(ProxyCounter.TARGET_STABILITY_CANCELLED)
+        stability?.cancel(); stability = null; stabilityGeneration++
+    }
+    private fun waitForRecovery() {
+        cancelStability()
+        if (overlayAttempted) {
+            if (!remove()) { stop(ProxyStatus.REMOVE_FAILED); return }
+            count(ProxyCounter.OVERLAY_REMOVED_FOR_TRANSIENT_CONTEXT)
+            count(ProxyCounter.OVERLAY_REARM_WAIT)
+        }
+        pending = null; before = null; beforeId = null; candidate = null; afterId = null; comparison = null
+        status = ProxyStatus.WAITING_FOR_TARGET
+        emit()
+    }
+    private fun lostDuringTap() {
+        count(ProxyCounter.CONTEXT_LOST_DURING_TAP)
+        stop(ProxyStatus.CONTEXT_LOST_DURING_TAP)
+    }
     fun arm() {
         if (busy || overlayAttempted) return
         counters = LongArray(ProxyCounter.entries.size); candidate = null; beforeId = null; afterId = null; comparison = null
@@ -83,6 +115,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
             session = port.observation()
             if (session == null) { status = ProxyStatus.NO_OBSERVATION; emit(); return }
             if (!port.reserveRecorder()) { session = null; status = ProxyStatus.TEACHING_ACTIVE; emit(); return }
+            installs = 0; touchStarted = false; targetAcquired = false
             reserved = true; busy = true; status = ProxyStatus.WAITING_FOR_TARGET
             val generation = ++ticket; deadline = now() + lifetimeMs
             lifetime = scheduler.schedule(lifetimeMs) { if (generation == ticket && busy) timeout() }
@@ -90,22 +123,57 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
         } catch (_: RuntimeException) { stop(ProxyStatus.ERROR) }
     }
     /** Called on canonical captures/context notifications, never a polling loop. */
+    fun contextChanged(context: TargetContext) {
+        if (!busy) return
+        try {
+            if (port.observation() != session) { stop(ProxyStatus.CONTEXT_LOST); return }
+            if (now() >= deadline) { timeout(); return }
+            if (context == TargetContext.CURRENT) { refresh(); return }
+            if (touchStarted) lostDuringTap()
+            else if (context == TargetContext.DEPARTED && targetAcquired) stop(ProxyStatus.CONTEXT_LOST)
+            else waitForRecovery()
+        } catch (_: RuntimeException) { stop(ProxyStatus.ERROR) }
+    }
+
     fun refresh() {
         if (!busy) return
         try {
             if (now() >= deadline) { timeout(); return }
             if (port.observation() != session) { stop(ProxyStatus.CONTEXT_LOST); return }
-            val snapshot = current()
+            val evidence = port.evidence(session!!)
+            val snapshot = if (evidence.context == TargetContext.CURRENT) valid(evidence.snapshot) else null
+            if (evidence.context == TargetContext.DEPARTED && targetAcquired) {
+                if (touchStarted) lostDuringTap() else stop(ProxyStatus.CONTEXT_LOST)
+                return
+            }
+            if (snapshot == null) {
+                if (touchStarted) lostDuringTap()
+                else waitForRecovery()
+                return
+            }
+            targetAcquired = true
             if (status == ProxyStatus.WAITING_FOR_TARGET) {
-                if (snapshot != null) {
-                    overlayAttempted = true
-                    try { port.addOverlay() } catch (_: RuntimeException) {
-                        count(ProxyCounter.OVERLAY_ADD_FAILED); stop(ProxyStatus.ADD_FAILED); return
-                    }
-                    status = ProxyStatus.ARMED; count(ProxyCounter.OVERLAY_ARMED); emit()
+                status = ProxyStatus.WAITING_FOR_TARGET_STABILITY
+                count(ProxyCounter.TARGET_STABILITY_STARTED)
+                stabilityUntil = now() + stabilityMs
+                val generation = ++stabilityGeneration
+                stability = scheduler.schedule(stabilityMs) {
+                    if (busy && generation == stabilityGeneration && status == ProxyStatus.WAITING_FOR_TARGET_STABILITY) refresh()
                 }
-            } else if (snapshot == null) stop(ProxyStatus.CONTEXT_LOST)
-            else if (status == ProxyStatus.WAITING_AFTER && captureRequested && snapshot.snapshotId != beforeId && snapshot.snapshotId != afterFence) {
+                emit()
+            } else if (status == ProxyStatus.WAITING_FOR_TARGET_STABILITY && now() >= stabilityUntil) {
+                stability?.cancel(); stability = null; stabilityGeneration++
+                count(ProxyCounter.TARGET_STABILITY_CONFIRMED)
+                if (installs >= maxOverlayInstallsPerAttempt) {
+                    count(ProxyCounter.TARGET_UNSTABLE); stop(ProxyStatus.TARGET_UNSTABLE); return
+                }
+                installs++; count(ProxyCounter.OVERLAY_INSTALL_COUNT)
+                overlayAttempted = true
+                try { port.addOverlay() } catch (_: RuntimeException) {
+                    count(ProxyCounter.OVERLAY_ADD_FAILED); stop(ProxyStatus.ADD_FAILED); return
+                }
+                status = ProxyStatus.ARMED; count(ProxyCounter.OVERLAY_ARMED); emit()
+            } else if (status == ProxyStatus.WAITING_AFTER && captureRequested && snapshot.snapshotId != beforeId && snapshot.snapshotId != afterFence) {
                 val old = before ?: return
                 val next = ProxyScreen.from(snapshot)
                 comparison = compareProxyScreens(old, next); afterId = next.id
@@ -118,6 +186,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     fun touch(action: ProxyTouch, x: Float, y: Float, eventTime: Long, pointer: Int, pointerCount: Int) {
         if (status != ProxyStatus.ARMED) return
         try {
+            if (action == ProxyTouch.DOWN) touchStarted = true
             if (now() >= deadline) { timeout(); return }
             if (pointerCount != 1 || action == ProxyTouch.MULTI) { count(ProxyCounter.MULTITOUCH_ABORT); stop(ProxyStatus.NOT_A_TAP); return }
             if (action == ProxyTouch.CANCEL) { count(ProxyCounter.TOUCH_CANCEL); stop(ProxyStatus.CANCELLED); return }
@@ -125,7 +194,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
             if (action == ProxyTouch.DOWN) {
                 count(ProxyCounter.TOUCH_DOWN)
                 if (pending != null || eventTime < 0) { stop(ProxyStatus.NOT_A_TAP); return }
-                val snapshot = current() ?: run { stop(ProxyStatus.CONTEXT_LOST); return }
+                val snapshot = current() ?: run { lostDuringTap(); return }
                 before = ProxyScreen.from(snapshot); beforeId = snapshot.snapshotId
                 pending = PendingTap(x, y, eventTime, now(), pointer)
                 val generation = ticket
@@ -142,7 +211,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
             if (action == ProxyTouch.MOVE) return
             if (action != ProxyTouch.UP) { stop(ProxyStatus.NOT_A_TAP); return }
             count(ProxyCounter.TOUCH_UP)
-            val snapshot = current() ?: run { stop(ProxyStatus.CONTEXT_LOST); return }
+            val snapshot = current() ?: run { lostDuringTap(); return }
             before = ProxyScreen.from(snapshot); beforeId = snapshot.snapshotId
             val resolution = ProxyPointResolver.resolve(tap.x, tap.y, snapshot.targetPackage, snapshot.nodes)
             candidate = resolution.candidate
@@ -156,7 +225,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
             status = ProxyStatus.DISPATCHING // Duplicate/reentrant touch callbacks cannot consume a second shot.
             if (!remove()) { pending = null; finish(ProxyStatus.REMOVE_FAILED); return }
             count(ProxyCounter.OVERLAY_REMOVED_BEFORE_DISPATCH)
-            if (current() == null || now() >= deadline) { stop(ProxyStatus.CONTEXT_LOST); return }
+            if (current() == null || now() >= deadline) { lostDuringTap(); return }
             val command = try { port.prepareTap(tap.x, tap.y) } finally { pending = null }
             val generation = ticket
             count(ProxyCounter.GESTURE_DISPATCH_ATTEMPTED)
@@ -177,7 +246,7 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
         if (!completed) { count(ProxyCounter.GESTURE_CANCELLED); finish(ProxyStatus.CANCELLED); return }
         count(ProxyCounter.GESTURE_COMPLETED)
         try {
-            if (current() == null || now() >= deadline) { stop(ProxyStatus.CONTEXT_LOST); return }
+            if (current() == null || now() >= deadline) { lostDuringTap(); return }
             status = ProxyStatus.WAITING_AFTER
             settle = scheduler.schedule(200) {
                 if (ticket == generation && status == ProxyStatus.WAITING_AFTER) {
@@ -207,12 +276,14 @@ internal class OverlayTapProxy(private val port: OverlayProxyPort, private val s
     }
     fun stop(reason: ProxyStatus = ProxyStatus.STOPPED) {
         if (!busy && !overlayAttempted) return
+        cancelStability()
         pending = null
         val removed = remove()
         candidate = null; beforeId = null; afterId = null; comparison = null
         finish(if (removed) reason else ProxyStatus.REMOVE_FAILED)
     }
     private fun finish(reason: ProxyStatus) {
+        cancelStability()
         pending = null; before = null; session = null; captureRequested = false; afterFence = null
         busy = false; status = reason; ticket++
         lifetime?.cancel(); lifetime = null; stageTimer?.cancel(); stageTimer = null; settle?.cancel(); settle = null

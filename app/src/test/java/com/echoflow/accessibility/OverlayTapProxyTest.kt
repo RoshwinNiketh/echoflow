@@ -25,7 +25,7 @@ internal fun proxyNode(id: String = "target", path: List<Int> = listOf(0), click
     UiNodeDescriptor("node-$id", "org.target", "Widget", id, "PRIVATE_INPUT", "PRIVATE_DESCRIPTION", NodeBounds(0, 0, 100, 100),
         clickable, true, false, editable, false, true, path, siblingTexts = listOf("PRIVATE_SIBLING"))
 internal fun proxySnapshot(id: String = "before", session: String = "session", nodes: List<UiNodeDescriptor> = listOf(proxyNode()),
-    incomplete: Boolean = false, focus: Map<String, Boolean> = emptyMap()) = AccessibilitySnapshot(id, session, 100, "org.target", "org.target",
+    incomplete: Boolean = false, focus: Map<String, Boolean> = emptyMap(), foreground: String = "org.target") = AccessibilitySnapshot(id, session, 100, "org.target", foreground,
     null, SnapshotTrigger.MANUAL_REQUEST, nodes, nodes, ScreenSignature("org.target", null, listOf("anchor"), listOf("PRIVATE_LABEL")),
     SnapshotMetrics(1, nodes.size, nodes.size, nodes.size, 1, true, incomplete, emptyList(), SnapshotTrigger.MANUAL_REQUEST, 100, 1, 1, 1, 1, 0), focus)
 
@@ -33,6 +33,7 @@ class OverlayTapProxyTest {
     private val clock = ProxyClock()
     private val log = mutableListOf<String>()
     private var active: AccessibilitySessionState.Active? = AccessibilitySessionState.Active("session", "org.target", 0)
+    private var context = TargetContext.CURRENT
     private var snapshot: AccessibilitySnapshot? = proxySnapshot()
     private val sessions = AccessibilitySessionController()
     private val recorder = RecordingSessionController(sessions, "org.own")
@@ -53,7 +54,7 @@ class OverlayTapProxyTest {
         override fun observation() = active
         override fun reserveRecorder() = recorder.reserveDiagnosticProxy()
         override fun releaseRecorder() { log.add("release"); recorder.releaseDiagnosticProxy() }
-        override fun snapshot(session: AccessibilitySessionState.Active): AccessibilitySnapshot? { log.add("snapshot"); return snapshot }
+        override fun evidence(session: AccessibilitySessionState.Active): ProxyTargetEvidence { log.add("snapshot"); return ProxyTargetEvidence(context, snapshot) }
         override fun addOverlay() { log.add("add"); attached = true; if (addFails) error("add") }
         override fun removeOverlay(): Boolean {
             log.add("remove")
@@ -83,72 +84,73 @@ class OverlayTapProxyTest {
     private fun count(key: ProxyCounter) = proxy.view().counters.getValue(key)
     private fun down(pointer: Int = 7) = proxy.touch(ProxyTouch.DOWN, 25.75f, 30.25f, 1_000 + clock.time, pointer, 1)
     private fun up(pointer: Int = 7) { clock.advance(clock.time + 60); proxy.touch(ProxyTouch.UP, 25.75f, 30.25f, 1_000 + clock.time, pointer, 1) }
-    private fun tap() { proxy.arm(); down(); up() }
+    private fun armReady() { proxy.arm(); clock.advance(clock.time + 400) }
+    private fun tap() { armReady(); down(); up() }
     private fun noDispatch() { assertFalse(log.contains("dispatch")); assertFalse(attached); assertNull(rawPending()); assertFalse(proxy.view().armed) }
 
-    @Test fun noObservationCannotArm() { active = null; proxy.arm(); assertEquals(ProxyStatus.NO_OBSERVATION, proxy.view().status); noDispatch() }
-    @Test fun unsupportedCannotArm() { supported = false; proxy.arm(); assertEquals(ProxyStatus.UNSUPPORTED, proxy.view().status); noDispatch() }
+    @Test fun noObservationCannotArm() { active = null; armReady(); assertEquals(ProxyStatus.NO_OBSERVATION, proxy.view().status); noDispatch() }
+    @Test fun unsupportedCannotArm() { supported = false; armReady(); assertEquals(ProxyStatus.UNSUPPORTED, proxy.view().status); noDispatch() }
     @Test fun teachingActiveCannotArmOrChangeTrace() {
         sessions.start("org.target"); recorder.start(); val before = recorder.view().trace
-        proxy.arm(); assertEquals(ProxyStatus.TEACHING_ACTIVE, proxy.view().status); assertEquals(before, recorder.view().trace); noDispatch()
+        armReady(); assertEquals(ProxyStatus.TEACHING_ACTIVE, proxy.view().status); assertEquals(before, recorder.view().trace); noDispatch()
     }
     @Test fun teachingCannotStartWhileProxyReserved() {
-        sessions.start("org.target"); proxy.arm(); assertFalse(recorder.start()); proxy.stop(); assertTrue(recorder.start())
+        sessions.start("org.target"); armReady(); assertFalse(recorder.start()); proxy.stop(); assertTrue(recorder.start())
     }
     @Test fun repeatedArmDoesNotDuplicateOverlayOrExtendDeadline() {
-        proxy.arm(); clock.advance(20_000); proxy.arm(); clock.advance(30_000)
+        armReady(); clock.advance(20_000); armReady(); clock.advance(30_000)
         assertEquals(1, log.count { it == "add" }); assertEquals(ProxyStatus.TIMEOUT, proxy.view().status); noDispatch()
     }
     @Test fun waitForTargetDoesNotBlockEchoFlowOrSwitchingApps() {
-        snapshot = null; proxy.arm(); assertFalse(attached); assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status)
-        snapshot = proxySnapshot(); proxy.refresh(); assertTrue(attached)
+        snapshot = null; armReady(); assertFalse(attached); assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status)
+        snapshot = proxySnapshot(); proxy.refresh(); assertFalse(attached); clock.advance(clock.time + 400); assertTrue(attached)
     }
     @Test fun waitingForTargetAlsoExpiresAfter30Seconds() {
-        snapshot = null; proxy.arm(); clock.advance(30_000); assertFalse(proxy.view().busy); noDispatch()
+        snapshot = null; armReady(); clock.advance(30_000); assertFalse(proxy.view().busy); noDispatch()
     }
-    @Test fun timeoutRemovesOverlayWithoutActivity() { proxy.arm(); clock.advance(30_000); assertEquals(1L, count(ProxyCounter.TIMEOUT)); noDispatch() }
-    @Test fun observationStopRemovesOverlay() { proxy.arm(); active = null; proxy.refresh(); noDispatch() }
-    @Test fun observationReplacementRemovesOverlay() { proxy.arm(); active = active!!.copy(sessionId = "new"); proxy.refresh(); noDispatch() }
+    @Test fun timeoutRemovesOverlayWithoutActivity() { armReady(); clock.advance(30_000); assertEquals(1L, count(ProxyCounter.TIMEOUT)); noDispatch() }
+    @Test fun observationStopRemovesOverlay() { armReady(); active = null; proxy.refresh(); noDispatch() }
+    @Test fun observationReplacementRemovesOverlay() { armReady(); active = active!!.copy(sessionId = "new"); proxy.refresh(); noDispatch() }
     @Test fun serviceStopRemovesOverlayAndCancelsTimers() {
-        proxy.arm(); down(); proxy.stop(); val view = proxy.view(); clock.advance(40_000); assertEquals(view, proxy.view()); noDispatch()
+        armReady(); down(); proxy.stop(); val view = proxy.view(); clock.advance(40_000); assertEquals(view, proxy.view()); noDispatch()
     }
-    @Test fun removalIsIdempotent() { proxy.arm(); proxy.stop(); proxy.stop(); assertEquals(1, log.count { it == "remove" }); noDispatch() }
+    @Test fun removalIsIdempotent() { armReady(); proxy.stop(); proxy.stop(); assertEquals(1, log.count { it == "remove" }); noDispatch() }
     @Test fun partialAddFailureRemovesOverlayAndReleasesRecorder() {
-        addFails = true; proxy.arm(); assertEquals(1L, count(ProxyCounter.OVERLAY_ADD_FAILED)); assertTrue(log.contains("release")); noDispatch()
+        addFails = true; armReady(); assertEquals(1L, count(ProxyCounter.OVERLAY_ADD_FAILED)); assertTrue(log.contains("release")); noDispatch()
     }
     @Test fun downUpDispatchesOneTapAndImmediatelyDisarms() {
         tap(); assertEquals(1, log.count { it == "dispatch" }); assertFalse(proxy.view().armed); assertFalse(attached)
         assertEquals(1L, count(ProxyCounter.GESTURE_DISPATCH_ACCEPTED))
     }
     @Test fun moveBeyondSlopAbortsWithoutGesture() {
-        proxy.arm(); down(); proxy.touch(ProxyTouch.MOVE, 70f, 30f, 1_050, 7, 1)
+        armReady(); down(); proxy.touch(ProxyTouch.MOVE, 70f, 30f, 1_450, 7, 1)
         assertEquals(1L, count(ProxyCounter.MOVEMENT_ABORT)); noDispatch()
     }
     @Test fun upBeyondSlopAbortsWithoutMoveNotification() {
-        proxy.arm(); down(); proxy.touch(ProxyTouch.UP, 70f, 30f, 1_050, 7, 1); noDispatch()
+        armReady(); down(); proxy.touch(ProxyTouch.UP, 70f, 30f, 1_450, 7, 1); noDispatch()
     }
     @Test fun smallMovementWithinSlopIsTap() {
-        proxy.arm(); down(); proxy.touch(ProxyTouch.MOVE, 27f, 31f, 1_010, 7, 1); up(); assertEquals(1L, count(ProxyCounter.GESTURE_DISPATCH_ATTEMPTED))
+        armReady(); down(); proxy.touch(ProxyTouch.MOVE, 27f, 31f, 1_410, 7, 1); up(); assertEquals(1L, count(ProxyCounter.GESTURE_DISPATCH_ATTEMPTED))
     }
-    @Test fun longPressAbortsWithoutWaitingForUp() { proxy.arm(); down(); clock.advance(701); noDispatch() }
+    @Test fun longPressAbortsWithoutWaitingForUp() { armReady(); down(); clock.advance(1_101); noDispatch() }
     @Test fun platformEventDurationAlsoRejectsLongPress() {
-        proxy.arm(); down(); proxy.touch(ProxyTouch.UP, 25.75f, 30.25f, 1_701, 7, 1); noDispatch()
+        armReady(); down(); proxy.touch(ProxyTouch.UP, 25.75f, 30.25f, 2_101, 7, 1); noDispatch()
     }
-    @Test fun cancelAborts() { proxy.arm(); down(); proxy.touch(ProxyTouch.CANCEL, 0f, 0f, 1_050, 7, 1); assertEquals(1L, count(ProxyCounter.TOUCH_CANCEL)); noDispatch() }
-    @Test fun secondPointerAborts() { proxy.arm(); down(); proxy.touch(ProxyTouch.MULTI, 25f, 30f, 1_050, 8, 2); assertEquals(1L, count(ProxyCounter.MULTITOUCH_ABORT)); noDispatch() }
-    @Test fun changedPointerAborts() { proxy.arm(); down(); up(8); noDispatch() }
-    @Test fun upWithoutDownAborts() { proxy.arm(); up(); noDispatch() }
-    @Test fun repeatedDownAborts() { proxy.arm(); down(); down(); noDispatch() }
-    @Test fun reversedEventTimeAborts() { proxy.arm(); down(); proxy.touch(ProxyTouch.UP, 25.75f, 30.25f, 999, 7, 1); noDispatch() }
-    @Test fun unsafeSystemEdgeOrImeRegionAborts() { proxy.arm(); safe = false; down(); assertEquals(ProxyStatus.UNSAFE_REGION, proxy.view().status); noDispatch() }
-    @Test fun nanPointAborts() { proxy.arm(); proxy.touch(ProxyTouch.DOWN, Float.NaN, 30f, 1_000, 7, 1); noDispatch() }
-    @Test fun contextMissingAtDownAborts() { proxy.arm(); snapshot = null; down(); noDispatch() }
-    @Test fun partialAtDownCannotUseOldSuccessfulSnapshot() { proxy.arm(); snapshot = proxySnapshot(incomplete = true); down(); noDispatch() }
-    @Test fun wrongSessionAtDownAborts() { proxy.arm(); snapshot = proxySnapshot(session = "old"); down(); noDispatch() }
+    @Test fun cancelAborts() { armReady(); down(); proxy.touch(ProxyTouch.CANCEL, 0f, 0f, 1_450, 7, 1); assertEquals(1L, count(ProxyCounter.TOUCH_CANCEL)); noDispatch() }
+    @Test fun secondPointerAborts() { armReady(); down(); proxy.touch(ProxyTouch.MULTI, 25f, 30f, 1_450, 8, 2); assertEquals(1L, count(ProxyCounter.MULTITOUCH_ABORT)); noDispatch() }
+    @Test fun changedPointerAborts() { armReady(); down(); up(8); noDispatch() }
+    @Test fun upWithoutDownAborts() { armReady(); up(); noDispatch() }
+    @Test fun repeatedDownAborts() { armReady(); down(); down(); noDispatch() }
+    @Test fun reversedEventTimeAborts() { armReady(); down(); proxy.touch(ProxyTouch.UP, 25.75f, 30.25f, 999, 7, 1); noDispatch() }
+    @Test fun unsafeSystemEdgeOrImeRegionAborts() { armReady(); safe = false; down(); assertEquals(ProxyStatus.UNSAFE_REGION, proxy.view().status); noDispatch() }
+    @Test fun nanPointAborts() { armReady(); proxy.touch(ProxyTouch.DOWN, Float.NaN, 30f, 1_000, 7, 1); noDispatch() }
+    @Test fun contextMissingAtDownAborts() { armReady(); snapshot = null; down(); noDispatch() }
+    @Test fun partialAtDownCannotUseOldSuccessfulSnapshot() { armReady(); snapshot = proxySnapshot(incomplete = true); down(); noDispatch() }
+    @Test fun wrongSessionAtDownAborts() { armReady(); snapshot = proxySnapshot(session = "old"); down(); noDispatch() }
     @Test fun foreignNodeCannotSupplyBeforeEvidence() {
-        proxy.arm(); snapshot = proxySnapshot(nodes = listOf(proxyNode().copy(packageName = "foreign"))); down(); noDispatch()
+        armReady(); snapshot = proxySnapshot(nodes = listOf(proxyNode().copy(packageName = "foreign"))); down(); noDispatch()
     }
-    @Test fun contextLostBeforeUpAborts() { proxy.arm(); down(); snapshot = null; up(); noDispatch() }
+    @Test fun contextLostBeforeUpAborts() { armReady(); down(); snapshot = null; up(); noDispatch() }
     @Test fun contextLostDuringRemovalPreventsDispatch() { loseOnRemove = true; tap(); noDispatch() }
     @Test fun resolverRunsBeforeRemovalAndRemovalPrecedesPreparationAndDispatch() {
         tap(); assertTrue(log.indexOf("remove") < log.indexOf("prepare")); assertTrue(log.indexOf("prepare") < log.indexOf("dispatch"))
@@ -159,7 +161,7 @@ class OverlayTapProxyTest {
         assertEquals(1L, count(ProxyCounter.CLEANUP_FAILURE)); assertTrue(log.contains("emergency"))
     }
     @Test fun failedRemovalCannotRearmOverUnconfirmedWindow() {
-        removeFails = true; tap(); proxy.arm(); assertEquals(1, log.count { it == "add" }); noDispatch()
+        removeFails = true; tap(); armReady(); assertEquals(1, log.count { it == "add" }); noDispatch()
     }
     @Test fun failedGestureConstructionClearsRawPoint() { prepareFails = true; tap(); noDispatch() }
     @Test fun dispatchExceptionDisarmsAndDoesNotRetry() {
@@ -175,37 +177,37 @@ class OverlayTapProxyTest {
         tap(); callback!!(false); clock.advance(500); assertEquals(1L, count(ProxyCounter.GESTURE_CANCELLED)); assertFalse(log.contains("capture"))
     }
     @Test fun completedRequestsSettledCaptureOnlyOnce() {
-        tap(); assertFalse(log.contains("capture")); callback!!(true); clock.advance(259); assertFalse(log.contains("capture"))
-        clock.advance(260); callback!!(true); assertEquals(1, log.count { it == "capture" })
+        tap(); assertFalse(log.contains("capture")); callback!!(true); clock.advance(659); assertFalse(log.contains("capture"))
+        clock.advance(660); callback!!(true); assertEquals(1, log.count { it == "capture" })
     }
     @Test fun afterNeedsNewCompleteCaptureAfterRequest() {
-        tap(); snapshot = proxySnapshot("during-gesture"); callback!!(true); clock.advance(260); proxy.refresh()
+        tap(); snapshot = proxySnapshot("during-gesture"); callback!!(true); clock.advance(660); proxy.refresh()
         assertNull(proxy.view().afterId)
         snapshot = proxySnapshot("after"); proxy.refresh(); assertEquals("after", proxy.view().afterId)
         assertEquals(1L, count(ProxyCounter.AFTER_CAPTURE_AVAILABLE)); assertFalse(proxy.view().busy)
     }
     @Test fun partialAfterNeverCountsAsSuccessfulEvidence() {
-        tap(); callback!!(true); clock.advance(260); snapshot = proxySnapshot("partial", incomplete = true); proxy.refresh()
+        tap(); callback!!(true); clock.advance(660); snapshot = proxySnapshot("partial", incomplete = true); proxy.refresh()
         assertEquals(0L, count(ProxyCounter.AFTER_CAPTURE_AVAILABLE))
     }
     @Test fun wrongSessionAfterCannotPublish() {
-        tap(); callback!!(true); clock.advance(260); snapshot = proxySnapshot("after", session = "old"); proxy.refresh()
+        tap(); callback!!(true); clock.advance(660); snapshot = proxySnapshot("after", session = "old"); proxy.refresh()
         assertEquals(0L, count(ProxyCounter.AFTER_CAPTURE_AVAILABLE)); assertFalse(proxy.view().busy)
     }
     @Test fun completedWithoutFreshAfterTimesOutAndClearsPendingEvidence() {
-        tap(); callback!!(true); clock.advance(2_060)
+        tap(); callback!!(true); clock.advance(2_460)
         assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED)); assertEquals(0L, count(ProxyCounter.AFTER_CAPTURE_AVAILABLE))
         assertFalse(proxy.view().busy); assertNull(proxy.view().candidate); assertNull(rawPending())
     }
     @Test fun deadlineCrossedWithoutTimerExecutionStillAbortsOnTouch() {
-        proxy.arm(); clock.time = 30_001; down(); noDispatch(); assertEquals(1L, count(ProxyCounter.TIMEOUT))
+        armReady(); clock.time = 30_001; down(); noDispatch(); assertEquals(1L, count(ProxyCounter.TIMEOUT))
     }
     @Test fun missingGestureCallbackTimesOutWithoutRetry() {
-        tap(); clock.advance(2_060); assertFalse(proxy.view().busy); assertEquals(1, log.count { it == "dispatch" }); assertNull(rawPending())
+        tap(); clock.advance(2_460); assertFalse(proxy.view().busy); assertEquals(1, log.count { it == "dispatch" }); assertNull(rawPending())
     }
     @Test fun doubleUpNeverDispatchesSecondGesture() { tap(); up(); assertEquals(1, log.count { it == "dispatch" }) }
     @Test fun synchronousCompletedCallbackIsHandledAfterAcceptance() {
-        synchronousCompletion = true; tap(); clock.advance(260)
+        synchronousCompletion = true; tap(); clock.advance(660)
         assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED)); assertEquals(1L, count(ProxyCounter.AFTER_CAPTURE_REQUESTED))
     }
     @Test fun rejectedDispatchCannotAcceptSynchronousCompletion() {
@@ -213,7 +215,7 @@ class OverlayTapProxyTest {
         assertEquals(0L, count(ProxyCounter.GESTURE_COMPLETED)); assertFalse(log.contains("capture"))
     }
     @Test fun oldCallbackCannotPublishIntoManualRearm() {
-        tap(); val old = callback!!; proxy.stop(); proxy.arm(); val before = proxy.view(); old(true)
+        tap(); val old = callback!!; proxy.stop(); armReady(); val before = proxy.view(); old(true)
         assertEquals(before, proxy.view()); assertTrue(proxy.view().armed)
     }
     @Test fun unresolvedAndAmbiguousCanForwardOnePhysicalTap() {
@@ -236,7 +238,7 @@ class OverlayTapProxyTest {
         tap()
         for (type in listOf(SnapshotTrigger.VIEW_CLICKED, SnapshotTrigger.VIEW_TEXT_CHANGED, SnapshotTrigger.VIEW_SCROLLED))
             recorder.onEvent(RecordingEvent(observation.sessionId, "org.target", type, 100, 1_000, null))
-        callback!!(true); clock.advance(260); snapshot = proxySnapshot("after"); proxy.refresh()
+        callback!!(true); clock.advance(660); snapshot = proxySnapshot("after"); proxy.refresh()
         val after = EchoFlowJson.format.encodeToString(recorder.view().trace!!)
         assertEquals(before, after); assertFalse(after.contains("25.75")); assertFalse(after.contains("30.25"))
     }
@@ -251,4 +253,163 @@ class OverlayTapProxyTest {
         assertEquals(0, ProxyOverlayStyle.background)
         assertEquals(android.graphics.PixelFormat.TRANSLUCENT, ProxyOverlayStyle.format)
     }
+    @Test fun firstCompleteSnapshotStartsStabilityWithoutOverlay() {
+        proxy.arm()
+        assertEquals(ProxyStatus.WAITING_FOR_TARGET_STABILITY, proxy.view().status)
+        assertFalse(attached); assertEquals(1L, count(ProxyCounter.TARGET_STABILITY_STARTED))
+        assertEquals(0L, count(ProxyCounter.OVERLAY_INSTALL_COUNT))
+    }
+    @Test fun stabilityNeedsFull400Milliseconds() {
+        proxy.arm(); clock.advance(399); assertFalse(attached)
+        clock.advance(400); assertTrue(attached); assertEquals(ProxyStatus.ARMED, proxy.view().status)
+        assertEquals(1L, count(ProxyCounter.TARGET_STABILITY_CONFIRMED))
+    }
+    @Test fun captureNotificationsDoNotRestartStabilityInterval() {
+        proxy.arm(); clock.advance(200); proxy.refresh(); clock.advance(400)
+        assertTrue(attached); assertEquals(1L, count(ProxyCounter.TARGET_STABILITY_STARTED))
+    }
+    @Test fun uncertaintyCancelsStabilityAndRecoveryNeedsFreshInterval() {
+        proxy.arm(); clock.advance(200); context = TargetContext.UNCERTAIN; proxy.refresh()
+        assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status); assertFalse(attached)
+        assertEquals(1L, count(ProxyCounter.TARGET_STABILITY_CANCELLED))
+        clock.advance(300); context = TargetContext.CURRENT; proxy.refresh()
+        clock.advance(699); assertFalse(attached); clock.advance(700); assertTrue(attached)
+    }
+    @Test fun missingSnapshotCancelsStabilityWithoutConfirmedDeparture() {
+        proxy.arm(); snapshot = null; proxy.refresh(); clock.advance(400)
+        assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status)
+        assertTrue(proxy.view().busy); assertFalse(attached)
+    }
+    @Test fun stabilityExpiryRechecksContextEvenWithoutNotification() {
+        proxy.arm(); context = TargetContext.UNCERTAIN; clock.advance(400)
+        assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status); assertFalse(attached)
+    }
+    @Test fun stabilityExpiryRejectsPartialOrWrongSessionOrForeignSnapshot() {
+        for (invalid in listOf(proxySnapshot(incomplete = true), proxySnapshot(session = "old"),
+            proxySnapshot(foreground = "foreign"),
+            proxySnapshot(nodes = listOf(proxyNode().copy(packageName = "foreign"))))) {
+            snapshot = proxySnapshot(); proxy.arm(); snapshot = invalid; clock.advance(clock.time + 400)
+            assertFalse(attached); assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status)
+            proxy.stop()
+        }
+    }
+    @Test fun cancelledStabilityCallbackCannotInstallDuringNewInterval() {
+        proxy.arm(); val old = clock.tasks.last().action
+        proxy.contextChanged(TargetContext.UNCERTAIN); clock.advance(200); proxy.refresh()
+        old(); assertFalse(attached); clock.advance(600); assertTrue(attached)
+    }
+    @Test fun stabilityWaitCannotExtendAbsoluteLifetime() {
+        snapshot = null; proxy.arm(); clock.advance(29_800)
+        snapshot = proxySnapshot(); proxy.refresh(); clock.advance(30_000)
+        assertEquals(ProxyStatus.TIMEOUT, proxy.view().status); clock.advance(30_200)
+        assertEquals(0L, count(ProxyCounter.OVERLAY_INSTALL_COUNT)); noDispatch()
+    }
+    @Test fun transientBeforeDownRemovesOverlayAndKeepsAttemptReserved() {
+        sessions.start("org.target"); armReady(); context = TargetContext.UNCERTAIN; proxy.refresh()
+        assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status)
+        assertTrue(proxy.view().busy); assertFalse(recorder.start()); assertFalse(log.contains("release"))
+        assertFalse(attached); assertNull(rawPending()); assertNull(proxy.view().candidate); assertNull(proxy.view().beforeId)
+        assertEquals(1L, count(ProxyCounter.OVERLAY_REARM_WAIT))
+        assertEquals(1L, count(ProxyCounter.OVERLAY_REMOVED_FOR_TRANSIENT_CONTEXT))
+    }
+    @Test fun transientNotificationCannotBeHiddenByLaterCurrentProbe() {
+        armReady(); proxy.contextChanged(TargetContext.UNCERTAIN)
+        assertFalse(attached); assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status)
+        proxy.refresh(); assertEquals(ProxyStatus.WAITING_FOR_TARGET_STABILITY, proxy.view().status)
+        assertFalse(attached); clock.advance(800); assertTrue(attached)
+        assertEquals(2L, count(ProxyCounter.OVERLAY_INSTALL_COUNT))
+        assertEquals(1L, count(ProxyCounter.OVERLAY_ARM_ATTEMPTS))
+    }
+    @Test fun transientRecoveryNeverRenewsDeadlineOrReservation() {
+        armReady(); clock.advance(29_000); proxy.contextChanged(TargetContext.UNCERTAIN)
+        proxy.refresh(); clock.advance(29_400); assertTrue(attached)
+        clock.advance(30_000); assertEquals(ProxyStatus.TIMEOUT, proxy.view().status)
+        assertEquals(1, log.count { it == "release" }); noDispatch()
+    }
+    @Test fun fourthInstallTerminatesUnstableWithoutAttachedOverlay() {
+        proxy.arm()
+        repeat(3) {
+            clock.advance(clock.time + 400); assertTrue(attached)
+            proxy.contextChanged(TargetContext.UNCERTAIN); assertFalse(attached); proxy.refresh()
+        }
+        clock.advance(clock.time + 400)
+        assertEquals(ProxyStatus.TARGET_UNSTABLE, proxy.view().status)
+        assertEquals(3L, count(ProxyCounter.OVERLAY_INSTALL_COUNT))
+        assertEquals(1L, count(ProxyCounter.TARGET_UNSTABLE))
+        assertEquals(3, log.count { it == "add" }); assertFalse(proxy.view().busy); noDispatch()
+    }
+    @Test fun confirmedDepartureBeforeDownTerminatesRatherThanRecovering() {
+        armReady(); context = TargetContext.DEPARTED; proxy.refresh()
+        assertEquals(ProxyStatus.CONTEXT_LOST, proxy.view().status); assertFalse(proxy.view().busy)
+        context = TargetContext.CURRENT; proxy.refresh(); clock.advance(1_000)
+        assertEquals(1L, count(ProxyCounter.OVERLAY_INSTALL_COUNT)); noDispatch()
+    }
+    @Test fun confirmedDepartureNotificationIsTerminalEvenIfNextProbeIsCurrent() {
+        armReady(); proxy.contextChanged(TargetContext.DEPARTED)
+        assertFalse(proxy.view().busy); proxy.refresh(); noDispatch()
+    }
+    @Test fun confirmedDepartureDuringStabilityCancelsInstallation() {
+        proxy.arm(); context = TargetContext.DEPARTED; clock.advance(400)
+        assertEquals(ProxyStatus.CONTEXT_LOST, proxy.view().status); assertFalse(proxy.view().busy); noDispatch()
+    }
+    @Test fun sessionReplacementDuringStabilityCannotInstall() {
+        proxy.arm(); active = active!!.copy(sessionId = "replacement"); clock.advance(400)
+        assertFalse(proxy.view().busy); noDispatch()
+    }
+    @Test fun observationStopDuringRecoveryReleasesReservation() {
+        armReady(); proxy.contextChanged(TargetContext.UNCERTAIN); active = null; proxy.refresh()
+        assertFalse(proxy.view().busy); assertEquals(1, log.count { it == "release" }); noDispatch()
+    }
+    @Test fun contextLossAfterDownIsTerminalAndRejectsSecondPhysicalAttempt() {
+        armReady(); down(); proxy.contextChanged(TargetContext.UNCERTAIN)
+        assertEquals(ProxyStatus.CONTEXT_LOST_DURING_TAP, proxy.view().status)
+        assertEquals(1L, count(ProxyCounter.CONTEXT_LOST_DURING_TAP)); assertFalse(proxy.view().busy)
+        proxy.refresh(); clock.advance(1_000); down(); up()
+        assertEquals(1L, count(ProxyCounter.TOUCH_DOWN)); assertEquals(1L, count(ProxyCounter.OVERLAY_INSTALL_COUNT)); noDispatch()
+    }
+    @Test fun unavailableAtFirstDownCannotTriggerRecovery() {
+        armReady(); snapshot = null; down()
+        assertEquals(ProxyStatus.CONTEXT_LOST_DURING_TAP, proxy.view().status)
+        snapshot = proxySnapshot(); proxy.refresh(); assertFalse(proxy.view().busy); noDispatch()
+    }
+    @Test fun transientRemovalFailureIsTerminalWithoutReinstallation() {
+        armReady(); removeFails = true; proxy.contextChanged(TargetContext.UNCERTAIN)
+        assertEquals(ProxyStatus.REMOVE_FAILED, proxy.view().status); assertFalse(proxy.view().busy)
+        proxy.refresh(); clock.advance(1_000); assertEquals(1L, count(ProxyCounter.OVERLAY_INSTALL_COUNT)); noDispatch()
+    }
+    @Test fun publishedWaitingStatesAlwaysFollowConfirmedRemoval() {
+        val published = mutableListOf<ProxyStatus>()
+        proxy = OverlayTapProxy(port, clock, { clock.time }, 8f, { view ->
+            if (view.status in listOf(ProxyStatus.WAITING_FOR_TARGET, ProxyStatus.WAITING_FOR_TARGET_STABILITY)) assertFalse(attached)
+            if (view.status == ProxyStatus.ARMED) assertTrue(attached)
+            published.add(view.status)
+        })
+        armReady(); proxy.contextChanged(TargetContext.UNCERTAIN); proxy.refresh(); clock.advance(800)
+        assertTrue(published.contains(ProxyStatus.WAITING_FOR_TARGET)); assertTrue(attached)
+    }
+
+    @Test fun initialForeignForegroundAllowsSwitchBeforeFirstTargetAcquisition() {
+        context = TargetContext.DEPARTED; proxy.arm(); proxy.contextChanged(TargetContext.DEPARTED)
+        assertEquals(ProxyStatus.WAITING_FOR_TARGET, proxy.view().status)
+        assertTrue(proxy.view().busy); assertFalse(attached)
+        clock.advance(1_000); context = TargetContext.CURRENT; proxy.refresh()
+        assertEquals(ProxyStatus.WAITING_FOR_TARGET_STABILITY, proxy.view().status)
+        clock.advance(1_399); assertFalse(attached); clock.advance(1_400); assertTrue(attached)
+    }
+    @Test fun initialSwitchWaitStillExpiresAtOriginalDeadline() {
+        context = TargetContext.DEPARTED; proxy.arm(); clock.advance(29_800)
+        context = TargetContext.CURRENT; proxy.refresh(); clock.advance(30_000)
+        assertEquals(ProxyStatus.TIMEOUT, proxy.view().status); noDispatch()
+    }
+    @Test fun departureAfterFirstValidSnapshotIsTerminalEvenBeforeFirstInstall() {
+        proxy.arm(); proxy.contextChanged(TargetContext.DEPARTED); clock.advance(400)
+        assertEquals(ProxyStatus.CONTEXT_LOST, proxy.view().status)
+        assertEquals(0L, count(ProxyCounter.OVERLAY_INSTALL_COUNT)); noDispatch()
+    }
+    @Test fun transientRecoveryDoesNotResetTargetAcquisition() {
+        armReady(); proxy.contextChanged(TargetContext.UNCERTAIN)
+        proxy.contextChanged(TargetContext.DEPARTED)
+        assertEquals(ProxyStatus.CONTEXT_LOST, proxy.view().status); assertFalse(proxy.view().busy); noDispatch()
+    }
+
 }
