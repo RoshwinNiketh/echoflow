@@ -219,3 +219,29 @@ same absolute deadline and reservation. After the first valid target snapshot, a
 confirmed DEPARTED result is terminal, including during stability/recovery waiting.
 The user explicitly selected this initial-switch behavior; target validation for
 installation and forwarding is unchanged.
+
+
+## Injection completion is not application success
+
+The latest isolated API-36 Zomato proxy attempt received one DOWN/UP, removed the
+overlay, dispatched/accepted/completed one gesture and obtained an after snapshot.
+Its point was ambiguous, no screen/tree change was observed, and Search did not open.
+A separate attempt armed three times then lost context with zero DOWN and zero
+dispatch; Search opened normally only after the proxy disappeared. That second result
+cannot validate forwarding. Behavioral equivalence remains NOT VALIDATED; F6 remains
+NOT PASSED and Samsung T1-T14 remain NOT TESTED.
+
+The new 80 ms post-removal delay (configurable 50-120 ms) tests a suspected input-routing
+race; neither the cause nor this delay is device-validated. There is no overlay during
+WAITING_FOR_DISPATCH_SETTLE, but a second real user interaction or a foreground change
+may occur during that interval. Validation fails closed on observed context loss and
+never retries the consumed input. OS delivery remains non-atomic with the final check.
+The original 30-second deadline and existing two-second safety timeout are not extended.
+
+GESTURE_COMPLETED means Android finished injection only. Observed-effect counters
+require a fresh complete same-session after snapshot and distinguish change from no
+change. Focus must newly appear; unchanged focus is not an effect. Screen/tree/focus
+changes may be programmatic, and missing change may reflect incomplete accessibility
+semantics or late rendering. Neither outcome proves the intended app action succeeded
+or failed. No after snapshot yields neither effect counter. Resolver ambiguity is
+unchanged and remains a separate problem; no RecordedAction is synthesized.

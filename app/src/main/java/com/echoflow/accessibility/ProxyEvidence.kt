@@ -42,10 +42,14 @@ internal data class ProxyScreen(val id: String, val signature: ScreenSignature,
     }
 }
 data class ProxyComparison(val screenChanged: Boolean, val uniqueFocusedAfter: Boolean,
-    val uniqueEditableFocusedAfter: Boolean, val newEditableAfter: Boolean, val treeChanged: Boolean)
+    val uniqueEditableFocusedAfter: Boolean, val newEditableAfter: Boolean, val treeChanged: Boolean) {
+    val observedEffect: Boolean get() = screenChanged || treeChanged || uniqueFocusedAfter || uniqueEditableFocusedAfter || newEditableAfter
+}
 internal fun compareProxyScreens(before: ProxyScreen, after: ProxyScreen): ProxyComparison {
     val prior = before.nodes.toSet()
     return ProxyComparison(
-    before.signature != after.signature, after.focused.size == 1, after.focused.count { it.editable } == 1,
+    before.signature != after.signature,
+    after.focused.singleOrNull()?.let { it !in before.focused } == true,
+    after.focused.filter { it.editable }.singleOrNull()?.let { it !in before.focused } == true,
     after.nodes.any { it.editable && it !in prior }, before.nodes != after.nodes)
 }

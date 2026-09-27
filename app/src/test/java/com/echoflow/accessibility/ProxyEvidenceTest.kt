@@ -117,4 +117,29 @@ class ProxyEvidenceTest {
         val result = AccessibilitySnapshotEngine(sessions).capture("org.target", SnapshotTrigger.MANUAL_REQUEST) { root }
         assertTrue(result.snapshot!!.inputFocus.isEmpty())
     }
+    @Test fun unchangedEditableFocusIsNotAnAppearedNodeOrEffect() {
+        val node = proxyNode(editable = true)
+        val before = ProxyScreen.from(proxySnapshot(nodes = listOf(node), focus = mapOf(node.nodeId to true)))
+        val diff = compareProxyScreens(before, before.copy(id = "after"))
+        assertFalse(diff.uniqueFocusedAfter); assertFalse(diff.uniqueEditableFocusedAfter); assertFalse(diff.observedEffect)
+    }
+    @Test fun editableFocusTransitionIsObservedEffect() {
+        val node = proxyNode(editable = true)
+        val before = ProxyScreen.from(proxySnapshot(nodes = listOf(node)))
+        val after = ProxyScreen.from(proxySnapshot("after", nodes = listOf(node), focus = mapOf(node.nodeId to true)))
+        val diff = compareProxyScreens(before, after)
+        assertTrue(diff.uniqueEditableFocusedAfter); assertTrue(diff.observedEffect); assertFalse(diff.treeChanged)
+    }
+    @Test fun signatureOnlyChangeIsObservedEffect() {
+        val before = ProxyScreen.from(proxySnapshot())
+        val diff = compareProxyScreens(before, before.copy(signature = before.signature.copy(windowClassName = "Changed")))
+        assertTrue(diff.screenChanged); assertTrue(diff.observedEffect); assertFalse(diff.treeChanged)
+    }
+    @Test fun newlyAppearedEditableNodeIsObservedEffect() {
+        val before = ProxyScreen.from(proxySnapshot(nodes = emptyList()))
+        val after = ProxyScreen.from(proxySnapshot("after", nodes = listOf(proxyNode(editable = true))))
+        val diff = compareProxyScreens(before, after)
+        assertTrue(diff.newEditableAfter); assertTrue(diff.observedEffect)
+    }
+
 }

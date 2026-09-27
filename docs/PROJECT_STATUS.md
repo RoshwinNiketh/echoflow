@@ -347,3 +347,51 @@ correlation suite is unchanged. `gradlew.bat :app:testDebugUnitTest :app:assembl
 assembly passes and lint reports no issues. Source checks find one experimental
 dispatchGesture call and none of the prohibited node-action, controller, raw-motion
 or application-overlay APIs. No commit, push or new physical test was performed.
+
+
+## Post-removal dispatch settling: physical evidence and correction
+
+The owner reports two further Zomato attempts on the physical API-36 device:
+
+- Attempt 1 was an isolated proxy-forwarded tap: status=COMPLETED, TOUCH_DOWN=1,
+  TOUCH_UP=1, POINT_AMBIGUOUS=1, OVERLAY_REMOVED_BEFORE_DISPATCH=1,
+  GESTURE_DISPATCH_ATTEMPTED=1, GESTURE_DISPATCH_ACCEPTED=1, GESTURE_COMPLETED=1,
+  GESTURE_CANCELLED=0, AFTER_CAPTURE_REQUESTED=1, AFTER_CAPTURE_AVAILABLE=1,
+  SCREEN_CHANGED=0 and treeChanged=false. The user observed that Zomato Search
+  DID NOT OPEN. The only isolated proxy-forwarded tap so far failed behavioral
+  equivalence despite Android reporting injection completion.
+- Attempt 2 ended status=CONTEXT_LOST with OVERLAY_ARMED=3, TOUCH_DOWN=0 and
+  GESTURE_DISPATCH_ATTEMPTED=0. Search opened through a normal physical tap after
+  the proxy disappeared. This is not evidence of successful proxy forwarding.
+
+The suspected removal/input-routing race is a hypothesis, not an established cause.
+The experiment now removes and verifies the overlay, enters
+WAITING_FOR_DISPATCH_SETTLE for a default 80 ms (configurable 50-120 ms), then
+revalidates the session, exact target, CURRENT context, complete current snapshot,
+foreground package, absence of an overlay and original deadline before constructing
+one gesture. Failed validation ends CONTEXT_LOST_BEFORE_DISPATCH. No touch/dispatch
+retry is introduced. Scheduler callbacks replace waiting; coordinates remain only in
+one transient pending point and are cleared immediately after gesture construction or
+cancellation. The existing two-second callback/after timeout includes this delay;
+the absolute 30-second deadline and all pre-touch stability logic are unchanged.
+
+New counters distinguish DISPATCH_SETTLE_STARTED/COMPLETED and
+CONTEXT_LOST_BEFORE_DISPATCH, plus GESTURE_COMPLETED_NO_OBSERVED_CHANGE versus
+GESTURE_COMPLETED_WITH_OBSERVED_CHANGE. An observed effect is any structural tree,
+coarse signature, newly unique focused/editable-focused, or new editable-node change.
+Unchanged existing focus does not count. These observations are diagnostic only:
+COMPLETED means the observation sequence finished, not that the intended app behavior
+succeeded. Gesture completion proves injection completion only, not application-level
+behavioral equivalence. Missing structural change does not prove transport failure.
+
+Behavioral equivalence remains NOT VALIDATED. F6 remains NOT PASSED; T1-T14 remain
+NOT TESTED. No new device result is claimed for the settle correction. Repeat the
+isolated proxy trial and compare visible Search behavior with transport/effect counters;
+record device/OS/app versions, date and repetitions.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+--offline --console=plain` passed with **368 JVM tests**, zero failures/errors/skips.
+Added 22 tests (18 coordinator and four structural-effect tests); all original 346
+remain passing with proxy timing expectations adjusted for the settle interval. Debug
+assembly passes; lint reports no issues. Source checks show exactly one experimental
+dispatchGesture call and zero prohibited API matches. No commit or push was performed.

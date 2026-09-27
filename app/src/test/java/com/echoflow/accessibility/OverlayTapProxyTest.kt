@@ -56,6 +56,7 @@ class OverlayTapProxyTest {
         override fun releaseRecorder() { log.add("release"); recorder.releaseDiagnosticProxy() }
         override fun evidence(session: AccessibilitySessionState.Active): ProxyTargetEvidence { log.add("snapshot"); return ProxyTargetEvidence(context, snapshot) }
         override fun addOverlay() { log.add("add"); attached = true; if (addFails) error("add") }
+        override fun overlayAbsent() = !attached
         override fun removeOverlay(): Boolean {
             log.add("remove")
             // Resolution must already have produced its fixed outcome before removal on a valid tap.
@@ -83,7 +84,7 @@ class OverlayTapProxyTest {
     private fun rawPending(): Any? = OverlayTapProxy::class.java.getDeclaredField("pending").apply { isAccessible = true }.get(proxy)
     private fun count(key: ProxyCounter) = proxy.view().counters.getValue(key)
     private fun down(pointer: Int = 7) = proxy.touch(ProxyTouch.DOWN, 25.75f, 30.25f, 1_000 + clock.time, pointer, 1)
-    private fun up(pointer: Int = 7) { clock.advance(clock.time + 60); proxy.touch(ProxyTouch.UP, 25.75f, 30.25f, 1_000 + clock.time, pointer, 1) }
+    private fun up(pointer: Int = 7, settleDispatch: Boolean = true) { clock.advance(clock.time + 60); proxy.touch(ProxyTouch.UP, 25.75f, 30.25f, 1_000 + clock.time, pointer, 1); if (settleDispatch) clock.advance(clock.time + 80) }
     private fun armReady() { proxy.arm(); clock.advance(clock.time + 400) }
     private fun tap() { armReady(); down(); up() }
     private fun noDispatch() { assertFalse(log.contains("dispatch")); assertFalse(attached); assertNull(rawPending()); assertFalse(proxy.view().armed) }
@@ -177,21 +178,21 @@ class OverlayTapProxyTest {
         tap(); callback!!(false); clock.advance(500); assertEquals(1L, count(ProxyCounter.GESTURE_CANCELLED)); assertFalse(log.contains("capture"))
     }
     @Test fun completedRequestsSettledCaptureOnlyOnce() {
-        tap(); assertFalse(log.contains("capture")); callback!!(true); clock.advance(659); assertFalse(log.contains("capture"))
-        clock.advance(660); callback!!(true); assertEquals(1, log.count { it == "capture" })
+        tap(); assertFalse(log.contains("capture")); callback!!(true); clock.advance(739); assertFalse(log.contains("capture"))
+        clock.advance(740); callback!!(true); assertEquals(1, log.count { it == "capture" })
     }
     @Test fun afterNeedsNewCompleteCaptureAfterRequest() {
-        tap(); snapshot = proxySnapshot("during-gesture"); callback!!(true); clock.advance(660); proxy.refresh()
+        tap(); snapshot = proxySnapshot("during-gesture"); callback!!(true); clock.advance(740); proxy.refresh()
         assertNull(proxy.view().afterId)
         snapshot = proxySnapshot("after"); proxy.refresh(); assertEquals("after", proxy.view().afterId)
         assertEquals(1L, count(ProxyCounter.AFTER_CAPTURE_AVAILABLE)); assertFalse(proxy.view().busy)
     }
     @Test fun partialAfterNeverCountsAsSuccessfulEvidence() {
-        tap(); callback!!(true); clock.advance(660); snapshot = proxySnapshot("partial", incomplete = true); proxy.refresh()
+        tap(); callback!!(true); clock.advance(740); snapshot = proxySnapshot("partial", incomplete = true); proxy.refresh()
         assertEquals(0L, count(ProxyCounter.AFTER_CAPTURE_AVAILABLE))
     }
     @Test fun wrongSessionAfterCannotPublish() {
-        tap(); callback!!(true); clock.advance(660); snapshot = proxySnapshot("after", session = "old"); proxy.refresh()
+        tap(); callback!!(true); clock.advance(740); snapshot = proxySnapshot("after", session = "old"); proxy.refresh()
         assertEquals(0L, count(ProxyCounter.AFTER_CAPTURE_AVAILABLE)); assertFalse(proxy.view().busy)
     }
     @Test fun completedWithoutFreshAfterTimesOutAndClearsPendingEvidence() {
@@ -207,7 +208,7 @@ class OverlayTapProxyTest {
     }
     @Test fun doubleUpNeverDispatchesSecondGesture() { tap(); up(); assertEquals(1, log.count { it == "dispatch" }) }
     @Test fun synchronousCompletedCallbackIsHandledAfterAcceptance() {
-        synchronousCompletion = true; tap(); clock.advance(660)
+        synchronousCompletion = true; tap(); clock.advance(740)
         assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED)); assertEquals(1L, count(ProxyCounter.AFTER_CAPTURE_REQUESTED))
     }
     @Test fun rejectedDispatchCannotAcceptSynchronousCompletion() {
@@ -238,7 +239,7 @@ class OverlayTapProxyTest {
         tap()
         for (type in listOf(SnapshotTrigger.VIEW_CLICKED, SnapshotTrigger.VIEW_TEXT_CHANGED, SnapshotTrigger.VIEW_SCROLLED))
             recorder.onEvent(RecordingEvent(observation.sessionId, "org.target", type, 100, 1_000, null))
-        callback!!(true); clock.advance(660); snapshot = proxySnapshot("after"); proxy.refresh()
+        callback!!(true); clock.advance(740); snapshot = proxySnapshot("after"); proxy.refresh()
         val after = EchoFlowJson.format.encodeToString(recorder.view().trace!!)
         assertEquals(before, after); assertFalse(after.contains("25.75")); assertFalse(after.contains("30.25"))
     }
@@ -410,6 +411,103 @@ class OverlayTapProxyTest {
         armReady(); proxy.contextChanged(TargetContext.UNCERTAIN)
         proxy.contextChanged(TargetContext.DEPARTED)
         assertEquals(ProxyStatus.CONTEXT_LOST, proxy.view().status); assertFalse(proxy.view().busy); noDispatch()
+    }
+
+    private fun beginDispatchSettle() { armReady(); down(); up(settleDispatch = false) }
+    private fun finishWithAfter(after: AccessibilitySnapshot) {
+        callback!!(true); clock.advance(clock.time + 200); snapshot = after; proxy.refresh()
+    }
+    @Test fun removedOverlayWaits80MillisecondsBeforeExactlyOneDispatch() {
+        beginDispatchSettle()
+        assertEquals(ProxyStatus.WAITING_FOR_DISPATCH_SETTLE, proxy.view().status)
+        assertFalse(attached); assertFalse(log.contains("prepare")); assertFalse(log.contains("dispatch")); assertNotNull(rawPending())
+        clock.advance(539); assertFalse(log.contains("dispatch")); assertFalse(attached)
+        clock.advance(540); assertEquals(1, log.count { it == "dispatch" }); assertNull(rawPending())
+        clock.advance(600); assertEquals(1, log.count { it == "dispatch" })
+        assertEquals(1L, count(ProxyCounter.DISPATCH_SETTLE_STARTED)); assertEquals(1L, count(ProxyCounter.DISPATCH_SETTLE_COMPLETED))
+    }
+    @Test fun configurableSettleDelayStaysWithinSupportedRange() {
+        for (delay in listOf(50L, 120L)) {
+            proxy = OverlayTapProxy(port, clock, { clock.time }, 8f, {}, dispatchSettleMs = delay)
+            beginDispatchSettle(); val start = clock.time; val dispatches = log.count { it == "dispatch" }
+            clock.advance(start + delay - 1); assertEquals(dispatches, log.count { it == "dispatch" })
+            clock.advance(start + delay); assertEquals(dispatches + 1, log.count { it == "dispatch" }); proxy.stop()
+        }
+    }
+    @Test fun uncertainAtSettleExpiryFailsClosed() {
+        beginDispatchSettle(); context = TargetContext.UNCERTAIN; clock.advance(540)
+        assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status); noDispatch()
+        context = TargetContext.CURRENT; proxy.refresh(); clock.advance(1_000); noDispatch()
+    }
+    @Test fun departedAtSettleExpiryFailsClosed() {
+        beginDispatchSettle(); context = TargetContext.DEPARTED; clock.advance(540)
+        assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status); noDispatch()
+    }
+    @Test fun contextNotificationDuringSettleTerminatesImmediately() {
+        beginDispatchSettle(); proxy.contextChanged(TargetContext.UNCERTAIN)
+        assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status)
+        assertEquals(1L, count(ProxyCounter.CONTEXT_LOST_BEFORE_DISPATCH)); clock.advance(540); noDispatch()
+    }
+    @Test fun sessionReplacementDuringSettleCannotDispatch() {
+        beginDispatchSettle(); active = active!!.copy(sessionId = "replacement"); proxy.refresh(); clock.advance(540)
+        assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status); noDispatch()
+    }
+    @Test fun observationStopDuringSettleCannotDispatch() {
+        beginDispatchSettle(); active = null; proxy.stop(ProxyStatus.CONTEXT_LOST); clock.advance(540)
+        assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status); noDispatch()
+    }
+    @Test fun invalidCurrentSnapshotAtExpiryCannotAuthorizeDispatch() {
+        for (invalid in listOf(null, proxySnapshot(incomplete = true), proxySnapshot(session = "old"), proxySnapshot(foreground = "foreign"))) {
+            snapshot = proxySnapshot(); beginDispatchSettle(); snapshot = invalid; clock.advance(clock.time + 80)
+            assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status); noDispatch()
+        }
+    }
+    @Test fun unexpectedOverlayAtSettleExpiryIsRemovedWithoutDispatch() {
+        beginDispatchSettle(); attached = true; clock.advance(540)
+        assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status); noDispatch()
+    }
+    @Test fun globalDeadlineDuringSettleWinsAndClearsPoint() {
+        armReady(); clock.advance(29_900); down(); up(settleDispatch = false)
+        clock.advance(30_000); assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status)
+        clock.advance(30_040); noDispatch()
+    }
+    @Test fun delayedSettleCallbackCannotDispatchPastDeadline() {
+        beginDispatchSettle(); val work = clock.tasks.last().action; clock.time = 30_001; work()
+        assertEquals(ProxyStatus.CONTEXT_LOST_BEFORE_DISPATCH, proxy.view().status); noDispatch()
+    }
+    @Test fun stoppedSettleCallbackCannotAffectNewAttempt() {
+        beginDispatchSettle(); val work = clock.tasks.last().action; proxy.stop(); proxy.arm()
+        val view = proxy.view(); work(); assertEquals(view, proxy.view()); assertFalse(log.contains("dispatch")); assertNull(rawPending())
+    }
+    @Test fun retainedPointDuringSettleNeverAppearsInDiagnosticDtoOrUi() {
+        beginDispatchSettle(); assertNotNull(rawPending())
+        val text = proxy.view().toString() + proxy.view().display()
+        for (forbidden in listOf("25.75", "30.25", "PRIVATE_INPUT", "NodeBounds")) assertFalse(text.contains(forbidden))
+        proxy.stop(); assertNull(rawPending()); clock.advance(540); noDispatch()
+    }
+    @Test fun completedWithoutObservedChangeIsNotBehavioralSuccess() {
+        tap(); finishWithAfter(proxySnapshot("after"))
+        assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED)); assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED_NO_OBSERVED_CHANGE))
+        assertEquals(0L, count(ProxyCounter.GESTURE_COMPLETED_WITH_OBSERVED_CHANGE)); assertFalse(proxy.view().comparison!!.observedEffect)
+    }
+    @Test fun completedWithTreeChangeCountsObservedEffect() {
+        tap(); finishWithAfter(proxySnapshot("after", nodes = listOf(proxyNode("changed"))))
+        assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED_WITH_OBSERVED_CHANGE)); assertTrue(proxy.view().comparison!!.treeChanged)
+    }
+    @Test fun completedWithNewFocusCountsObservedEffectWithoutTreeChange() {
+        tap(); finishWithAfter(proxySnapshot("after", focus = mapOf(proxyNode().nodeId to true)))
+        assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED_WITH_OBSERVED_CHANGE)); assertFalse(proxy.view().comparison!!.treeChanged)
+        assertTrue(proxy.view().comparison!!.uniqueFocusedAfter)
+    }
+    @Test fun unchangedExistingFocusDoesNotCountAsNewEffect() {
+        snapshot = proxySnapshot(focus = mapOf(proxyNode().nodeId to true)); tap()
+        finishWithAfter(proxySnapshot("after", focus = mapOf(proxyNode().nodeId to true)))
+        assertEquals(1L, count(ProxyCounter.GESTURE_COMPLETED_NO_OBSERVED_CHANGE)); assertFalse(proxy.view().comparison!!.uniqueFocusedAfter)
+    }
+    @Test fun cancelledGestureCannotCountObservedEffect() {
+        tap(); callback!!(false); snapshot = proxySnapshot("after", nodes = emptyList()); proxy.refresh()
+        assertEquals(0L, count(ProxyCounter.GESTURE_COMPLETED_WITH_OBSERVED_CHANGE))
+        assertEquals(0L, count(ProxyCounter.GESTURE_COMPLETED_NO_OBSERVED_CHANGE)); assertFalse(log.contains("capture"))
     }
 
 }

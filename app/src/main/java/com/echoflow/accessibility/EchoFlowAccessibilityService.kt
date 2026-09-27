@@ -135,6 +135,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
             return x >= maxOf(excluded.left, margin) && x < bounds.right - maxOf(excluded.right, margin) &&
                 y >= maxOf(excluded.top, margin) && y < bounds.bottom - maxOf(excluded.bottom, margin)
         }
+        override fun overlayAbsent() = overlay == null
         override fun removeOverlay(): Boolean {
             val view = overlay ?: return true
             if (view.isAttachedToWindow || view.parent != null) manager.removeViewImmediate(view)
