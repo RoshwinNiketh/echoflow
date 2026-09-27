@@ -325,4 +325,156 @@ class TeachingCorrelationTest {
         assertEquals(RecordingDiagnostic.ACTION_LIMIT_REACHED, limited.view().lastDiagnostic)
     }
 
+    private fun uncertain() {
+        val result = CaptureResult(CaptureStatus.WINDOW_UNAVAILABLE)
+        assertTrue(sessions.publish(active(), result)); recorder.onCapture(result)
+    }
+    @Test fun benignForeignNoisePreservesPendingClick() {
+        ready(); focus(); click(); now = 100
+        recorder.onEvent(event(SnapshotTrigger.WINDOW_CONTENT_CHANGED, packageName = "org.ime"))
+        tick(301); assertEquals(ActionType.CLICK, actions().single().action)
+        assertEquals(0L, count(CorrelationCounter.CLICK_CORRELATION_CANCELLED))
+    }
+    @Test fun uncertaintyBlocksAcceptanceAndFreshTargetWithinGraceResumesClick() {
+        ready(); focus(); click(); now = 100; uncertain()
+        assertNull(sessions.repository.read().currentSnapshot)
+        now = 420; recorder.tick(); assertTrue(actions().isEmpty())
+        publish(); assertEquals(ActionType.CLICK, actions().single().action)
+        assertEquals(1L, count(CorrelationCounter.TRANSIENT_UNCERTAIN_SUSPENDED))
+        assertEquals(0L, count(CorrelationCounter.UNCERTAIN_GRACE_EXPIRED))
+    }
+    @Test fun newActionsCannotBeRecordedDuringUncertainty() {
+        ready(); focus(); click(); now = 100; uncertain()
+        recorder.onEvent(event(SnapshotTrigger.VIEW_CLICKED, notification = 12_000))
+        recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED, notification = 12_001))
+        assertTrue(actions().isEmpty()); assertEquals(0L, count(CorrelationCounter.CLICK_CORRELATION_CANCELLED))
+        now = 300; publish(); tick(101); assertEquals(1, actions().size)
+    }
+    @Test fun uncertaintyGraceExpiresAndCannotReviveOldEvidence() {
+        ready(); focus(); click(); now = 100; uncertain(); tick(400)
+        assertEquals(1L, count(CorrelationCounter.UNCERTAIN_GRACE_EXPIRED))
+        assertEquals(1L, count(CorrelationCounter.CLICK_CORRELATION_CANCELLED))
+        publish(listOf(node(text = "changed"))); assertTrue(actions().isEmpty())
+    }
+    @Test fun repeatedUncertainSamplesCannotExtendGrace() {
+        ready(); focus(); click(); now = 100; uncertain(); now = 450; uncertain(); now = 501; uncertain()
+        assertEquals(1L, count(CorrelationCounter.TRANSIENT_UNCERTAIN_SUSPENDED))
+        assertEquals(1L, count(CorrelationCounter.UNCERTAIN_GRACE_EXPIRED))
+        assertNull(recorder.pendingCorrelationDelay()); publish(); assertTrue(actions().isEmpty())
+    }
+    @Test fun departureDuringGraceImmediatelyInvalidates() {
+        ready(); focus(); click(); now = 100; uncertain()
+        recorder.onCapture(sessions.packageMismatch(active(), own, SnapshotTrigger.WINDOW_STATE_CHANGED, ++wall))
+        assertEquals(1L, count(CorrelationCounter.CLICK_CORRELATION_CANCELLED))
+        assertNull(recorder.pendingCorrelationDelay()); publish(); tick(); assertTrue(actions().isEmpty())
+    }
+    @Test fun stopDuringGraceFreezesDiagnosticsAndCannotPublishLate() {
+        ready(); focus(); click(); uncertain(); recorder.stop(); val saved = recorder.view().eventDiagnostics
+        tick(1_000); publish(); assertTrue(actions().isEmpty()); assertEquals(saved, recorder.view().eventDiagnostics)
+    }
+    @Test fun observationReplacementDuringGraceDropsPriorCorrelation() {
+        ready(); focus(); click(); uncertain(); sessions.start(pkg, ++wall); recorder.start()
+        publish(listOf(node(text = "changed"))); tick(); assertTrue(actions().isEmpty())
+    }
+    @Test fun uniquePendingClickFinalizesBeforeLaterSourcedClick() {
+        val input = node(); val button = node("button", editable = false); ready(listOf(input, button))
+        focus(input); click(); now = 100; recorder.onEvent(event(SnapshotTrigger.VIEW_CLICKED, button))
+        assertEquals(listOf(ActionType.CLICK, ActionType.CLICK), actions().map { it.action })
+        assertEquals(input.viewIdResourceName, actions()[0].target!!.viewIdResourceName)
+        assertEquals(button.viewIdResourceName, actions()[1].target!!.viewIdResourceName)
+        assertEquals(1L, count(CorrelationCounter.CLICK_FINALIZED_AT_ACTION_BOUNDARY))
+    }
+    @Test fun uniquePendingClickFinalizesBeforeDirectText() {
+        ready(); focus(); click(); now = 100; recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(listOf(ActionType.CLICK, ActionType.SET_TEXT), actions().map { it.action })
+        assertEquals(1L, count(CorrelationCounter.CLICK_FINALIZED_AT_ACTION_BOUNDARY))
+    }
+    @Test fun fingerprintChangeIsAlsoAnActionBoundaryAfterARealClick() {
+        val before = ready(); focus(); click(); now = 100; publish(listOf(node(text = "typed")))
+        assertEquals(listOf(ActionType.CLICK, ActionType.SET_TEXT), actions().map { it.action })
+        assertEquals(before.screenSignature.anchorViewIds, actions()[0].screenBefore.anchorViewIds)
+        assertEquals(1L, count(CorrelationCounter.CLICK_FINALIZED_AT_ACTION_BOUNDARY))
+    }
+    @Test fun ambiguousClickCannotFinalizeAtActionBoundary() {
+        val a = node("a"); val b = node("b"); ready(listOf(a,b)); focus(a); click(); now = 50; focus(b)
+        now = 100; recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED, b))
+        assertEquals(listOf(ActionType.SET_TEXT), actions().map { it.action })
+        assertEquals(1L, count(CorrelationCounter.CLICK_CORRELATION_AMBIGUOUS))
+        assertEquals(0L, count(CorrelationCounter.CLICK_FINALIZED_AT_ACTION_BOUNDARY))
+    }
+    @Test fun missingCandidateCancelsAtDistinctActionBoundary() {
+        ready(); click(); now = 100; recorder.onEvent(event(SnapshotTrigger.VIEW_TEXT_CHANGED))
+        assertEquals(listOf(ActionType.SET_TEXT), actions().map { it.action })
+        assertEquals(1L, count(CorrelationCounter.CLICK_CORRELATION_CANCELLED))
+    }
+    @Test fun suggestionScrollNoiseDoesNotRecordOrCancelPendingClick() {
+        ready(); focus(); click()
+        repeat(4) { now += 50; recorder.onEvent(event(SnapshotTrigger.VIEW_SCROLLED)) }
+        assertTrue(actions().isEmpty()); assertEquals(4L, count(CorrelationCounter.SCROLL_SUPPRESSED_DURING_EDITING))
+        assertEquals(0L, count(CorrelationCounter.CLICK_CORRELATION_CANCELLED))
+        tick(201); assertEquals(listOf(ActionType.CLICK), actions().map { it.action })
+    }
+    @Test fun sourceMissingScrollDuringEditingIsStillSuppressed() {
+        ready(); focus(); click(); now = 100; recorder.onEvent(event(SnapshotTrigger.VIEW_SCROLLED, null))
+        assertEquals(1L, count(CorrelationCounter.SCROLL_SUPPRESSED_DURING_EDITING))
+        tick(301); assertEquals(1, actions().size)
+    }
+    @Test fun normalScrollResumesWhenEditingExpires() {
+        ready(); focus(); now = 2_001; recorder.onEvent(event(SnapshotTrigger.VIEW_SCROLLED))
+        assertEquals(ActionType.SCROLL_UNKNOWN, actions().single().action)
+        assertEquals(0L, count(CorrelationCounter.SCROLL_SUPPRESSED_DURING_EDITING))
+    }
+    @Test fun focusMovingToNonEditableEndsScrollSuppression() {
+        val input = node(); val button = node("button", editable = false); ready(listOf(input, button))
+        focus(input); now = 100; focus(button); recorder.onEvent(event(SnapshotTrigger.VIEW_SCROLLED, button))
+        assertEquals(ActionType.SCROLL_UNKNOWN, actions().single().action)
+    }
+    @Test fun normalScrollOutsideEditingStillRecords() {
+        ready(); recorder.onEvent(event(SnapshotTrigger.VIEW_SCROLLED))
+        assertEquals(ActionType.SCROLL_UNKNOWN, actions().single().action)
+    }
+    @Test fun editableEpisodeSurvivesUncertaintyAndRecoveredTypingCoalesces() {
+        ready(); focus(); now = 100; uncertain(); now = 200; publish(listOf(node(text = "t")))
+        now = 300; publish(listOf(node(text = "typed")))
+        assertEquals(1, actions().size); assertEquals(ActionType.SET_TEXT, actions().single().action)
+        assertEquals(1L, count(CorrelationCounter.FALLBACK_TEXT_COALESCED))
+    }
+    @Test fun recoveredUnchangedStateCannotInferText() {
+        ready(); focus(); now = 100; uncertain(); now = 200; publish(); assertTrue(actions().isEmpty())
+    }
+    @Test fun recoveredSensitiveFieldCannotFingerprintOrRecord() {
+        ready(); focus(); now = 100; uncertain(); now = 200; publish(listOf(node(text = "secret").copy(password = true)))
+        assertTrue(actions().isEmpty()); assertEquals(0L, count(CorrelationCounter.EDITABLE_FINGERPRINT_CHANGES))
+    }
+    @Test fun incomparableEditableTextHasExplicitCounterButNoGuessedAction() {
+        ready(listOf(node(text = null))); focus(node(text = null)); publish(listOf(node(text = null)))
+        assertTrue(actions().isEmpty()); assertEquals(2L, count(CorrelationCounter.EDITABLE_TEXT_UNAVAILABLE))
+    }
+    @Test fun uncertaintyGraceHasSmallConfigurableHardBound() {
+        assertThrows(IllegalArgumentException::class.java) { CorrelationLimits(uncertaintyGraceMs = 501) }
+        assertThrows(IllegalArgumentException::class.java) { CorrelationLimits(uncertaintyGraceMs = 0) }
+    }
+
+    @Test fun uncertaintyAndScrollNoiseDoNotSplitAnExistingTextBurst() {
+        ready(); focus(); now = 50; publish(listOf(node(text = "t")))
+        now = 100; uncertain(); recorder.onEvent(event(SnapshotTrigger.VIEW_SCROLLED))
+        now = 200; publish(listOf(node(text = "typed")))
+        assertEquals(1, actions().size); assertEquals(1L, count(CorrelationCounter.FALLBACK_TEXT_COALESCED))
+    }
+    @Test fun nonEditableSelectionChurnDoesNotProveEditableFocusMoved() {
+        val input = node(); val suggestion = node("suggestion", editable = false)
+        ready(listOf(input, suggestion)); focus(input)
+        now = 50; focus(suggestion, SnapshotTrigger.VIEW_SELECTED)
+        recorder.onEvent(event(SnapshotTrigger.VIEW_SCROLLED, suggestion))
+        assertTrue(actions().isEmpty()); assertEquals(1L, count(CorrelationCounter.SCROLL_SUPPRESSED_DURING_EDITING))
+    }
+
+    @Test fun sensitiveSignalDuringGraceDiscardsFingerprintEpisodeBeforeRecovery() {
+        ready(); focus(); click(); now = 100; uncertain()
+        recorder.onEvent(event(SnapshotTrigger.VIEW_FOCUSED, null, sensitive = true))
+        now = 200; publish(listOf(node(text = "private value"))); tick(201)
+        assertTrue(actions().isEmpty()); assertEquals(0L, count(CorrelationCounter.EDITABLE_FINGERPRINT_CHANGES))
+        assertEquals(1L, count(CorrelationCounter.CLICK_CORRELATION_CANCELLED))
+    }
+
 }

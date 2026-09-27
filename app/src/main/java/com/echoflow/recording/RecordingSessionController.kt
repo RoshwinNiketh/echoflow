@@ -22,6 +22,8 @@ class RecordingSessionController(
     private var diagnostic: RecordingDiagnostic? = null
     private var counters = TeachingCounters()
     private var contextLost = false
+    private var uncertainUntil: Long? = null
+    private var uncertaintyExpired = false
     private var correlator: TeachingInteractionCorrelator? = null
     private data class Key(val resourceId: String?, val className: String?, val bounds: NodeBounds, val path: List<Int>)
     private data class Pending(var action: RecordedAction, val key: Key, val startMs: Long, var lastMs: Long)
@@ -42,7 +44,7 @@ class RecordingSessionController(
         }
         bound = active; traceId = UUID.randomUUID().toString(); startedAt = epochMs(); endedAt = null
         actions.clear(); pending = null; awaiting = null; lastClick = null; diagnostic = null
-        counters = TeachingCounters(); contextLost = false
+        counters = TeachingCounters(); contextLost = false; uncertainUntil = null; uncertaintyExpired = false
         correlator?.close()
         correlator = TeachingInteractionCorrelator(active.sessionId, active.targetPackage, correlationLimits, counters::correlation)
         state = if (currentSnapshot() != null) RecordingState.RECORDING else RecordingState.WAITING_FOR_TARGET_SNAPSHOT
@@ -50,7 +52,7 @@ class RecordingSessionController(
     }
 
     @Synchronized fun stop() {
-        if (isTeaching()) { correlator?.close(); correlator = null; flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED }
+        if (isTeaching()) { correlator?.close(); correlator = null; uncertainUntil = null; uncertaintyExpired = false; flushPending(); awaiting = null; endedAt = epochMs(); state = RecordingState.STOPPED }
     }
 
     @Synchronized fun acceptsEvents(sessionId: String): Boolean {
@@ -94,9 +96,12 @@ class RecordingSessionController(
             }
             return
         }
+        // A sensitive signal invalidates editing evidence even while acceptance is suspended.
+        if (event.sensitive) correlator?.invalidate()
         pollCorrelation()
         if (!isTeaching()) return
         if (event.trigger == SnapshotTrigger.VIEW_FOCUSED || event.trigger == SnapshotTrigger.VIEW_SELECTED) {
+            if (uncertainUntil != null) return
             val before = currentSnapshot()?.takeIf { it.capturedAtEpochMs <= event.receivedAtEpochMs }
             correlator?.focus(event, before, sessions.revision(active) ?: return, nowMs())
             return
@@ -137,6 +142,11 @@ class RecordingSessionController(
         count(PipelineCounter.BEFORE_AVAILABLE)
         state = RecordingState.RECORDING
         if (event.sensitive) { reject(PipelineCounter.OMIT_SENSITIVE, RecordingDiagnostic.SENSITIVE_INPUT_OMITTED); return }
+        if (actionType == ActionType.SCROLL_UNKNOWN && event.source?.sensitive != true && correlator?.isEditing(before, sessions.revision(active) ?: return, now) == true) {
+            counters.correlation(CorrelationCounter.SCROLL_SUPPRESSED_DURING_EDITING)
+            count(PipelineCounter.OMITTED)
+            return
+        }
         val source = event.source
         if (source == null) {
             reject(if (inspection.packageMatched == false) PipelineCounter.OMIT_SOURCE_PACKAGE else PipelineCounter.OMIT_SOURCE,
@@ -164,6 +174,8 @@ class RecordingSessionController(
         if (actionType == ActionType.SET_TEXT && correlator?.textAlreadyCovered(node, before, now) == true) {
             count(PipelineCounter.DUPLICATE_OR_COALESCED); return
         }
+        correlator?.actionBoundary(before, sessions.revision(active) ?: return, now, event.notificationTimeMs)?.let(::appendCorrelated)
+        if (!isTeaching()) return
         correlator?.direct(actionType, node)
         appendEvidence(actionType, node, TeachingBefore.from(before), event.receivedAtEpochMs,
             event.notificationTimeMs, now, count = ::count)
@@ -217,8 +229,12 @@ class RecordingSessionController(
         if (snapshot == null) {
             if (!contextLost) counters.context(TeachingCounter.CONTEXT_LOSSES)
             contextLost = true
-            unavailable(RecordingDiagnostic.CONTEXT_UNAVAILABLE); return
+            if (result.status == CaptureStatus.WINDOW_UNAVAILABLE) suspendUncertain()
+            else { uncertainUntil = null; uncertaintyExpired = false; unavailable(RecordingDiagnostic.CONTEXT_UNAVAILABLE) }
+            return
         }
+        expireUncertainty()
+        uncertainUntil = null; uncertaintyExpired = false
         contextLost = false
         state = RecordingState.RECORDING
         val wait = awaiting
@@ -234,7 +250,10 @@ class RecordingSessionController(
             awaiting = null
         }
         pollCorrelation()
-        if (isTeaching()) correlator?.snapshot(snapshot, sessions.revision(bound!!) ?: return, nowMs())?.let(::appendCorrelated)
+        if (isTeaching()) correlator?.snapshot(snapshot, sessions.revision(bound!!) ?: return, nowMs())?.let { text ->
+            correlator?.actionBoundary(snapshot, sessions.revision(bound!!) ?: return, nowMs())?.let(::appendCorrelated)
+            if (isTeaching()) appendCorrelated(text)
+        }
         flushExpired(nowMs())
     }
 
@@ -245,10 +264,32 @@ class RecordingSessionController(
     @Synchronized fun tick() { invalidateSessionIfNeeded(); pollCorrelation(); flushExpired(nowMs()) }
     @Synchronized fun pendingCorrelationDelay(): Long? {
         invalidateSessionIfNeeded()
-        return if (isTeaching()) correlator?.pendingDelay(nowMs()) else null
+        expireUncertainty()
+        if (!isTeaching()) return null
+        return uncertainUntil?.let { (it - nowMs()).coerceAtLeast(1) } ?: correlator?.pendingDelay(nowMs())
+    }
+    @Synchronized fun needsContextRecovery(): Boolean = isTeaching() &&
+        sessions.repository.read().latestResult?.status == CaptureStatus.WINDOW_UNAVAILABLE
+    private fun suspendUncertain() {
+        if (uncertainUntil == null && !uncertaintyExpired) {
+            uncertainUntil = nowMs() + correlationLimits.uncertaintyGraceMs
+            counters.correlation(CorrelationCounter.TRANSIENT_UNCERTAIN_SUSPENDED)
+        }
+        expireUncertainty()
+        awaiting = null; diagnostic = RecordingDiagnostic.CONTEXT_UNAVAILABLE
+        state = RecordingState.WAITING_FOR_TARGET_SNAPSHOT
+    }
+    private fun expireUncertainty() {
+        val deadline = uncertainUntil ?: return
+        if (nowMs() >= deadline) {
+            counters.correlation(CorrelationCounter.UNCERTAIN_GRACE_EXPIRED)
+            uncertainUntil = null; uncertaintyExpired = true; correlator?.invalidate()
+            flushPending(); awaiting = null; lastClick = null
+        }
     }
     private fun pollCorrelation() {
-        if (!isTeaching()) return
+        expireUncertainty()
+        if (!isTeaching() || uncertainUntil != null) return
         val active = bound ?: return
         correlator?.poll(currentSnapshot(), sessions.revision(active) ?: return, nowMs())?.let(::appendCorrelated)
     }
@@ -281,7 +322,11 @@ class RecordingSessionController(
     }
     private fun flushPending() { pending?.let { actions.add(it.action) }; pending = null }
     private fun omit(reason: RecordingDiagnostic) { flushPending(); awaiting = null; lastClick = null; diagnostic = reason }
-    private fun unavailable(reason: RecordingDiagnostic) { correlator?.invalidate(); omit(reason); state = RecordingState.WAITING_FOR_TARGET_SNAPSHOT }
+    private fun unavailable(reason: RecordingDiagnostic) {
+        if (uncertainUntil != null) { awaiting = null; diagnostic = reason }
+        else { correlator?.invalidate(); omit(reason) }
+        state = RecordingState.WAITING_FOR_TARGET_SNAPSHOT
+    }
     private fun invalidateSessionIfNeeded() {
         val active = bound ?: return
         if (isTeaching() && !sessions.isCurrent(active)) { stop(); diagnostic = RecordingDiagnostic.OBSERVATION_CHANGED }

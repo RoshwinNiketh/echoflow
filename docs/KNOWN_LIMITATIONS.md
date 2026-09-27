@@ -29,9 +29,11 @@ stability (F3), credential detection (F8), bonuses and Samsung T1–T14 are not 
 - Larger traversal budgets (2,000 nodes/4,000 child requests) accommodate the design
   assumptions. The supplied physical samples fit the deadline, but do not establish a
   worst-case timing guarantee; the budget cannot preempt a blocking platform call.
-- One target application root is selected, optionally behind an IME/accessibility
-  overlay when it is uniquely focused. Other system overlays, multiple application
-  candidates, absent identities and more than 32 windows fail closed. Missing usable
+- An active target root is authoritative. Under an IME/accessibility overlay, only
+  the session's previously verified target window ID may be recovered after checking
+  its root identity again. No cache, missing/mismatched cached root, contradictory
+  foreground metadata or more than 32 recovery windows fails closed. Unrelated
+  application windows cannot override an active target root. Missing usable
   window metadata produces WINDOW_UNAVAILABLE. Foreign subtrees remain excluded.
   Window probing adds synchronous IPC outside the walker deadline/metrics; no new
   device latency or Android window-selection validation is claimed.
@@ -90,8 +92,9 @@ before integration; never send snapshots or traces wholesale.
   Focus/selection alone never produce actions. A complete trustworthy before snapshot
   is required before the interaction; the first focus before such a snapshot may be lost.
 - Click correlation waits 400 ms, uses event-time proximity and permits one candidate
-  only. Conflicting evidence, callback delays beyond an additional 400 ms, context loss
-  and Stop omit pending clicks. Overlapping distinct clicks can be omitted intentionally.
+  only. Conflicting evidence, callback delays beyond an additional 400 ms, confirmed
+  departure, uncertainty-grace expiry and Stop omit pending clicks. A later proven
+  distinct action can finalize a unique pending click early, before the later action. Overlapping distinct clicks can be omitted intentionally.
 - Text fallback requires a recent unique editable episode and changed keyed content
   state. Null, redacted or inaccessible text gives no comparison evidence. Programmatic
   changes/autofill within an active focus episode cannot be distinguished perfectly from
@@ -112,3 +115,32 @@ before integration; never send snapshots or traces wholesale.
   measure metadata probes. No arbitrary foreign package list or event history is kept.
 - Start resets diagnostics; Stop freezes them; process death loses them. No diagnostics,
   fingerprints, traces or raw UI data are persisted, logged, transmitted or sent to AI.
+
+
+## First correlation device trial and targeted correction
+
+The owner reports a Chrome omnibox interaction with NO deliberate scroll, yet the
+trace contained two SCROLL_UNKNOWN actions and no CLICK/SET_TEXT. Focus sources were
+present=4/resolved=1/unresolved=3; selection sources present=2/resolved=1/unresolved=1.
+One null-source click entered pending and was cancelled. One editable episode started,
+with zero fingerprint changes. The prior policy reported 74 confirmed departures while
+the user remained in Chrome, demonstrating excessive foreground invalidation; benign
+foreign=45, uncertain=9, recovered=0. No physical success is claimed for the corrections.
+
+- Unknown context now suspends acceptance for at most 400 ms (configurable up to 500),
+  preserving bounded correlation and an existing text burst. Repeated unknown samples
+  do not restart grace. A fresh complete target capture must arrive before expiry;
+  metadata recovery alone or historical snapshots cannot authorize evidence.
+- Confirmed departure clears both pending correlation and the cached target-window ID,
+  preventing an old background target from being recovered under another app's IME.
+  Returning to the active target must verify a new cache entry. Root/window metadata
+  behavior and IPC timing still need device validation.
+- Scroll suppression during editing is intentionally conservative: genuine physical
+  scrolling while editing may also be omitted. Non-editable selection churn does not
+  end editing, but actual non-editable focus or episode expiry does. No general
+  programmatic-scroll detector or full B1 noise rejection is implemented.
+- Recovered target captures retain the same strict editable-state/HMAC comparison.
+  If Chrome exposes null/non-comparable text, EDITABLE_TEXT_UNAVAILABLE increases and
+  SET_TEXT stays omitted. No event.text, polling loop or heuristic text guess was added.
+- F6 remains unresolved and Samsung T1-T14 remain NOT TESTED. Repeat the same physical
+  scenario with the updated context, scroll-suppression and action-boundary counters.

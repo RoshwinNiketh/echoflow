@@ -219,3 +219,46 @@ found no matches. No commit or push was performed. No new physical-device valida
 was performed. Next: repeat the Chrome and Zomato scenarios, recording safe
 new source/correlation/fingerprint-change/context counters plus device/OS/app versions.
 Do not mark F6 or any Samsung test passed from JVM/build evidence.
+
+
+## First correlation trial: targeted runtime corrections
+
+Owner-reported Chrome trial: start observation/teaching, switch to Chrome, wait, tap
+omnibox once, wait, type, wait, return to EchoFlow and stop; NO deliberate scrolling.
+The trace had two SCROLL_UNKNOWN actions and no CLICK/SET_TEXT. Raw counts were click=2,
+text=0, scroll=17, focus=7, selection=2. The one target click had no source and a valid
+before snapshot; it entered pending correlation but was cancelled (no timeout,
+ambiguity or acceptance). Focus sources: present=4, resolved=1, unresolved=3. Selection:
+present=2, resolved=1, unresolved=1. One editable focus episode started, with zero
+fingerprint changes/fallback text actions. Context: benign foreign=45, confirmed
+departure=74, uncertain=9, target recovery=0. The reported continued Chrome interaction
+makes those departure classifications erroneous; automatic scroll notifications also
+cannot be assumed to represent physical scrolling. These are owner findings, not
+agent-run measurements. Device/OS/app versions and repetitions are still unspecified.
+
+Corrected active-root authority and added a session-bound one-entry verified target
+window cache. Recovery opens only that known target root behind IME/accessibility
+overlays and rechecks its ID/package. Broad probing of application roots was removed.
+Active target ownership cannot be overridden by background window flags. Confirmed
+foreign APPLICATION foreground is departure; contradictory metadata is uncertainty.
+Repeated confirmed foreign notifications no longer inflate the departure counter.
+
+A non-extending 400 ms uncertainty grace blocks action acceptance while preserving
+bounded correlation and pending text bursts. Fresh complete target evidence within
+grace resumes processing; expiry/confirmed departure/Stop invalidates it. During valid
+editable episodes, scroll notifications are counted and suppressed without cancelling
+the click. A later demonstrated action can finalize a uniquely correlated click first.
+Text fallback still requires the same HMAC state-change proof; null text is diagnosed,
+not guessed. No recorder redesign, package-specific rules, persistence, networking,
+AI calls, event.text reads, replay or action dispatch was added.
+
+Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+passed with **238 JVM tests**, zero failures/errors/skips. Added 26 recorder regression
+tests (TeachingCorrelationTest now 81). The window-policy suite was revised from 17
+to 23 tests: old expectations that background/other application metadata could override
+an active target root were incorrect, and IME recovery fixtures now require a verified
+cache and rechecked root. Other existing tests remain unchanged. Debug APK assembled;
+lint reports no issues found. Source searches found no performAction( or dispatchGesture(
+implementation. No physical-device validation, commit or push was performed by the
+agent. F6 remains unresolved; T1-T14 and B1 are not marked passed. Next: repeat this exact no-scroll Chrome trial on-device and
+inspect the new fixed counters before broadening the implementation.

@@ -9,8 +9,8 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
 data class CorrelationLimits(val clickWindowMs: Long = 400, val editingQuietMs: Long = 2_000,
-                             val editingMaximumMs: Long = 10_000) {
-    init { require(clickWindowMs in 1..500); require(editingQuietMs in 1..5_000); require(editingMaximumMs in editingQuietMs..15_000) }
+                             val editingMaximumMs: Long = 10_000, val uncertaintyGraceMs: Long = 400) {
+    init { require(uncertaintyGraceMs in 1..500); require(clickWindowMs in 1..500); require(editingQuietMs in 1..5_000); require(editingMaximumMs in editingQuietMs..15_000) }
 }
 
 internal fun UiNodeDescriptor.teachingStructure() = copy(text = null, contentDescription = null,
@@ -94,7 +94,11 @@ internal class TeachingInteractionCorrelator(
         else if (signals.size < 2) signals.add(signal)
         else { blockedUntil = now + limits.clickWindowMs; click?.ambiguous = true }
         click?.let { consider(it, signal) }
-        if (node == null || !node.editable || !plausible(node) || sensitive) { editing = null; return }
+        if (node == null || !node.editable || !plausible(node) || sensitive) {
+            // Selection churn in a suggestion list does not prove that editable focus moved.
+            if (focused || sensitive) editing = null
+            return
+        }
         val source = node.teachingSource()
         val old = editing
         if (old != null && old.source == source && old.revision == revision && now - old.started <= limits.editingMaximumMs) {
@@ -132,15 +136,25 @@ internal class TeachingInteractionCorrelator(
         else { pending.candidate = node.teachingStructure(); pending.via = signal.trigger }
     }
 
-    fun poll(snapshot: AccessibilitySnapshot?, revision: Long, now: Long): CorrelatedAction? {
+    fun poll(snapshot: AccessibilitySnapshot?, revision: Long, now: Long): CorrelatedAction? = finishClick(snapshot, revision, now, false)
+    fun actionBoundary(snapshot: AccessibilitySnapshot, revision: Long, now: Long, notificationMs: Long? = null): CorrelatedAction? {
+        val pending = click ?: return null
+        if (notificationMs != null && notificationMs <= pending.notificationMs) return null
+        if (notificationMs == null && snapshot.capturedAtEpochMs < pending.epochMs) { cancelClick(); return null }
+        return finishClick(snapshot, revision, now, true)
+    }
+    private fun finishClick(snapshot: AccessibilitySnapshot?, revision: Long, now: Long, boundary: Boolean): CorrelatedAction? {
         val pending = click ?: return null
         if (!valid(snapshot) || revision != pending.revision || snapshot!!.capturedAtEpochMs < pending.before.epochMs) { cancelClick(); return null }
-        if (now < pending.deadline) return null
+        if (!boundary && now < pending.deadline) return null
         click = null
         if (now - pending.deadline > limits.clickWindowMs) { count(CorrelationCounter.CLICK_CORRELATION_TIMEOUT); return null }
         if (pending.ambiguous) { count(CorrelationCounter.CLICK_CORRELATION_AMBIGUOUS); return null }
         val node = pending.candidate
-        if (node == null) { count(CorrelationCounter.CLICK_CORRELATION_TIMEOUT); return null }
+        if (node == null) {
+            count(if (boundary) CorrelationCounter.CLICK_CORRELATION_CANCELLED else CorrelationCounter.CLICK_CORRELATION_TIMEOUT); return null
+        }
+        if (boundary) count(CorrelationCounter.CLICK_FINALIZED_AT_ACTION_BOUNDARY)
         count(if (pending.via == SnapshotTrigger.VIEW_FOCUSED) CorrelationCounter.CLICK_CORRELATED_FROM_FOCUS
               else CorrelationCounter.CLICK_CORRELATED_FROM_SELECTION)
         val after = snapshot.takeIf { it.snapshotId != pending.before.id && it.capturedAtEpochMs >= pending.epochMs }
@@ -169,11 +183,18 @@ internal class TeachingInteractionCorrelator(
         if (episode.direct) {
             episode.direct = false; count(CorrelationCounter.FALLBACK_TEXT_COALESCED); return null
         }
-        // An intervening text action makes a still-pending click's order uncertain.
-        cancelClick()
         episode.fallbackProduced = true
         return CorrelatedAction(ActionType.SET_TEXT, node.teachingStructure(), before,
             snapshot.capturedAtEpochMs, 0, snapshot.screenSignature.teachingStructure())
+    }
+
+    fun isEditing(snapshot: AccessibilitySnapshot?, revision: Long, now: Long): Boolean {
+        val episode = editing ?: return false
+        if (!valid(snapshot) || revision != episode.revision || now - episode.last > limits.editingQuietMs ||
+            now - episode.started > limits.editingMaximumMs) { editing = null; return false }
+        val node = (resolve(episode.source, snapshot!!.nodes) as? TargetResolution.Resolved)?.node
+        if (node == null || !node.editable || !plausible(node)) { editing = null; return false }
+        return true
     }
 
     fun direct(type: ActionType, node: UiNodeDescriptor) {
@@ -193,7 +214,7 @@ internal class TeachingInteractionCorrelator(
     private fun fingerprint(node: UiNodeDescriptor): ByteArray? {
         if (SnapshotPrivacy.isSensitive(node.password, node.inputType) || !node.editable) return null
         // Null is unknown evidence, never interpreted as an empty field. Never hash descriptions/labels.
-        val text = node.text ?: return null
+        val text = node.text ?: run { count(CorrelationCounter.EDITABLE_TEXT_UNAVAILABLE); return null }
         val bytes = text.toByteArray(Charsets.UTF_8)
         return try { Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(bytes) } }
         finally { bytes.fill(0) }

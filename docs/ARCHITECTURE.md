@@ -80,29 +80,37 @@ Failure results explicitly distinguish inactive, mismatched, unavailable root/wi
 and error; partial data is TRUNCATED with reasons. Last complete data is historical,
 never evidence that a failed/partial current capture is complete.
 
-Foreign-package CONTENT is never captured. Event package alone no longer proves
-foreground departure. TargetWindowPolicy consumes safe window IDs/types/active/focused
-flags and root package identity, not window titles or UI content. A unique usable
-target application context preserves the current repository during benign foreign
-notifications. Another active/focused application (including EchoFlow) publishes a
-sanitized PACKAGE_MISMATCH with observedPackage null; no foreign identity is retained
-by teaching. Uncertain/missing/ambiguous metadata publishes WINDOW_UNAVAILABLE. Both
-invalidate current teaching context and pending correlation; confirmed departure also
-increments the observation revision. Historical successful snapshots never become
-current by implication. Only a new complete target capture restores recording.
+Foreign-package CONTENT is never captured. Event package alone does not establish
+foreground departure. rootInActiveWindow package identity is authoritative: an active
+target root is CURRENT without enumerating other application roots. Its nonnegative
+window ID is cached with the observation session ID and expected package. Replacement,
+Stop and confirmed departure clear this one-entry cache; it never persists.
 
-The service prefers the active target root when window metadata agrees. If the active
-root belongs to an IME/accessibility overlay, it may select the unique focused target
-APPLICATION window instead. Background targets behind another foreground app are
-rejected. Unclassified system windows and multi-window ambiguity fail closed. At most
-32 windows are examined. Only active/focused application roots are package-probed;
-foreign roots are never passed to the walker or read for text/children/description.
-All handles are released in the synchronous scope, even on failure. API 33+ identity
-probes request no node prefetch; older APIs use their available root getter. The node
-adapter's close is idempotent so service-scope and walker cleanup can safely overlap.
-This is a single-target selector, not a multi-app collector. Window probing has extra
-synchronous IPC cost not included in walker metrics and needs device measurement.
-See [Android window types, focus and active-window semantics](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo).
+When the active root is foreign, TargetWindowPolicy uses only matching window ID/type/
+active/focused metadata. A consistent foreign APPLICATION foreground root is DEPARTED,
+including EchoFlow. Missing/contradictory metadata is UNCERTAIN, not proof of departure.
+If the active root is an INPUT_METHOD or ACCESSIBILITY_OVERLAY, only the cached target
+window ID may be selected from the bounded (maximum 32) metadata list. Its root ID and
+package must be reverified. Other application roots are never scanned/probed. Cached
+ownership mismatch or an absent cached window fails closed. An active target root
+cannot be overridden by another application's stale active/focused flags.
+
+Confirmed departure publishes sanitized PACKAGE_MISMATCH (observed package null) and
+immediately invalidates pending correlation. UNCERTAIN publishes WINDOW_UNAVAILABLE,
+so no new action may use the repository while uncertain. The recorder preserves only
+bounded structural click/editing state for a configurable **400 ms grace** (maximum
+500 ms), with no extension from repeated uncertain samples. A fresh complete current
+same-session target snapshot within grace permits resumption. Expiry invalidates the
+retained evidence and closes the existing text burst. Historical success is never
+reinstated as current. The existing single correlation timer also bounds grace; it may
+request one coalesced recovery capture when target context returns. There is no capture
+polling loop. Real target content/focus events continue to drive recovered-root captures.
+
+All root/window handles remain synchronous and are released on every path. API 33+
+identity probes request no node prefetch. Foreign roots receive only active-root or
+cached-root identity checks, never UI text/description/child traversal. The node adapter
+has idempotent close. Window probing adds synchronous IPC outside walker metrics and
+requires physical measurement. See [Android window metadata](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo).
 
 The coalescer owns one pending metadata request and one cancellable timer. The first
 event captures promptly; events within 300 ms replace pending metadata without moving
@@ -152,8 +160,9 @@ are forwarded without accessing a foreign event source.
 
 States: IDLE → WAITING_FOR_TARGET_SNAPSHOT → RECORDING → STOPPED. Starting teaching
 requires an exact active observation binding and may occur while EchoFlow is foreground.
-A current, complete target snapshot arms recording. Missing/partial/foreign context
-flushes safe pending evidence and waits again. Observation stop/restart finalizes the
+A current, complete target snapshot arms recording. Partial/confirmed foreign context
+flushes safe pending evidence and waits again; transient uncertain-window context uses
+the bounded grace described above. Observation stop/restart finalizes the
 bound trace and stops recording; it never follows another observation session. A new
 teaching Start replaces the previous trace. Process death discards all recording state.
 
@@ -180,7 +189,7 @@ No historical/stale capture can populate screenAfter.
 One pending text/scroll burst and one after-association are retained. Quiet thresholds
 are 600 ms text / 350 ms scroll; maximum burst spans are 2,000 / 1,000 ms. Expiry is
 evaluated on input, capture publication and status reads (no independent timer/queue).
-Distinct actions, Stop and context/session changes flush safe pending evidence. Click
+Distinct actions, Stop, confirmed departure, grace expiry and session changes flush safe pending evidence. Click
 duplicates require the same structural target and identical platform event timestamp
 within 100 ms; real rapid clicks with different timestamps remain distinct.
 
@@ -211,9 +220,12 @@ snapshot; candidates on either side must be within **400 ms** (configurable, max
 500 ms) in AccessibilityEvent.eventTime/notificationTime, with bounded receipt lifetime.
 Unique resolution uses the original bounded before structure, never a later tree as a
 fabricated before. The node must be visible, enabled, non-sensitive and clickable or
-editable. Different candidates, ambiguous/unresolved nearby signals, additional distinct
-clicks, context loss or session changes fail closed. The whole window closes before
-acceptance so later competition can veto it. A single service timer rechecks window
+editable. Different candidates, ambiguous/unresolved nearby signals, additional source-less
+clicks, confirmed context loss or session changes fail closed. Normally the entire
+window closes before acceptance. A later uniquely resolved demonstrated direct action,
+or proven editable fingerprint change, can instead close the window early: append a
+unique valid CLICK before that later action. No candidate or ambiguity means omission,
+not inference. Same-notification sourced clicks retain the preferred direct path. A single service timer rechecks window
 context before polling; callbacks more than one additional window late time out. Timers
 hold no event, snapshot or platform handle; Stop/restart clears the correlator so old
 work cannot publish. Direct/correlated clicks use the same duplicate suppression.
@@ -225,7 +237,7 @@ identity. Snapshot-local nodeId is not identity. The episode expires after **2,0
 without focus/change evidence and has a **10,000 ms** maximum, both configurable. A
 changed state alone without this episode never creates an action. Null text is unknown,
 not empty. Incomplete, sensitive, ambiguous, departed or stale-session evidence clears
-the episode. No focus/selection signal means no fallback.
+the episode; a single WINDOW_UNAVAILABLE sample instead uses the bounded grace above. No focus/selection signal means no fallback.
 
 Each teaching Start generates a random 256-bit key. HMAC-SHA-256 fingerprints ordinary
 editable node.text transiently from the canonical snapshot; only the digest, structural
@@ -247,5 +259,25 @@ ambiguous/timeout/cancelled counts, editable episode/change/fallback/overlap/sen
 counts, and foreign-context/window-recovery counts. Existing action pipelines describe
 the direct path: OMIT_SOURCE can coexist with a later correlated click acceptance.
 Correlation acceptance/coalescing counters report the final fallback path separately.
-CONTEXT_LOSSES counts unavailable episodes; window classification/recovery counters
-count metadata observations, not physical transitions or keyboard invocations.
+CONTEXT_LOSSES counts unavailable episodes. Recovery/uncertain counters count metadata
+observations; confirmed departure counts entry into PACKAGE_MISMATCH. None measures
+keyboard invocations or physical gestures.
+
+
+### Editing-related scroll noise correction
+
+A target VIEW_SCROLLED remains counted but does not produce SCROLL_UNKNOWN while a
+valid unique editable episode is active. Suppression does not clear pending click or
+text-burst state. Epoch/session/revision, complete-current snapshot, editable identity,
+visibility/enabled state and password guards remain required. Expiry, actual focus
+movement to a non-editable control, or a distinct demonstrated boundary restores the
+normal scroll path. Non-editable VIEW_SELECTED suggestion churn alone is not proof
+that editable focus moved. This generic rule has no app IDs/classes and is not full
+B1 noise rejection; a real scroll while editing can also be omitted.
+
+Additional fixed counters: ACTIVE_TARGET_ROOT_ACCEPTED, CACHED_TARGET_WINDOW_RECOVERED,
+TRANSIENT_UNCERTAIN_SUSPENDED, UNCERTAIN_GRACE_EXPIRED, SCROLL_SUPPRESSED_DURING_EDITING,
+CLICK_FINALIZED_AT_ACTION_BOUNDARY and EDITABLE_TEXT_UNAVAILABLE. Existing generic
+summary rendering displays them without new UI structure. The confirmed-departure
+counter now increments on transition to PACKAGE_MISMATCH rather than every repeated
+foreign notification; recovery counters still count successful metadata probes.

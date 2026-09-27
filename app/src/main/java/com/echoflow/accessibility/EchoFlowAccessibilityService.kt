@@ -19,6 +19,12 @@ import com.echoflow.recording.TeachingRecording
 /** Sole platform connection owner. Observation/teaching only; no dispatch, persistence or networking. */
 class EchoFlowAccessibilityService : AccessibilityService() {
     private val sessions = AccessibilityObservation.sessions
+    private val targetWindows = VerifiedTargetWindowCache()
+    private val observationChanged: () -> Unit = {
+        val active = sessions.state() as? AccessibilitySessionState.Active
+        targetWindows.bind(active?.sessionId, active?.targetPackage)
+    }
+    init { sessions.addSessionListener(observationChanged) }
     private val engine = AccessibilitySnapshotEngine(sessions)
     private val handler = Handler(Looper.getMainLooper())
     private val recorder by lazy { TeachingRecording.get(packageName) }
@@ -43,7 +49,10 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         val active = sessions.state() as? AccessibilitySessionState.Active
         if (active != null && recorder.acceptsEvents(active.sessionId) && recorder.pendingCorrelationDelay() != null) {
             withTargetWindow(active.targetPackage) { decision, _ ->
-                if (decision.context == TargetContext.CURRENT) recorder.tick()
+                if (decision.context == TargetContext.CURRENT) {
+                    if (recorder.needsContextRecovery()) coalescer.onEvent(active, SnapshotTrigger.MANUAL_REQUEST, windowClass)
+                    recorder.tick()
+                }
                 else loseContext(active, decision, SnapshotTrigger.MANUAL_REQUEST)
             }
         }
@@ -117,8 +126,12 @@ class EchoFlowAccessibilityService : AccessibilityService() {
 
     private fun loseContext(active: AccessibilitySessionState.Active, decision: TargetWindowDecision, trigger: SnapshotTrigger) {
         coalescer.cancelPending(); windowClass = null
-        recorder.contextDiagnostic(if (decision.context == TargetContext.DEPARTED)
-            CorrelationCounter.CONFIRMED_TARGET_DEPARTURE else CorrelationCounter.CONTEXT_UNCERTAIN)
+        if (decision.context == TargetContext.DEPARTED) {
+            // Do not recover a former background target underneath another app's later IME.
+            targetWindows.clear()
+            if (sessions.repository.read().latestResult?.status != CaptureStatus.PACKAGE_MISMATCH)
+                recorder.contextDiagnostic(CorrelationCounter.CONFIRMED_TARGET_DEPARTURE)
+        } else recorder.contextDiagnostic(CorrelationCounter.CONTEXT_UNCERTAIN)
         val result = if (decision.context == TargetContext.DEPARTED)
             sessions.packageMismatch(active, null, trigger, System.currentTimeMillis())
         else CaptureResult(CaptureStatus.WINDOW_UNAVAILABLE).also { sessions.publish(active, it) }
@@ -131,12 +144,26 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         var windowHandles: List<AccessibilityWindowInfo> = emptyList()
         var selected: AndroidSnapshotNode? = null
         fun inspect(): TargetWindowDecision {
+            val observation = sessions.state() as? AccessibilitySessionState.Active
+            targetWindows.bind(observation?.sessionId, observation?.targetPackage)
+            if (observation?.targetPackage != target) return TargetWindowDecision(TargetContext.UNCERTAIN)
             val active = (if (Build.VERSION.SDK_INT >= 33) getRootInActiveWindow(0) else rootInActiveWindow)?.also(roots::add)
-            val activeId = active?.windowId
-            val activePackage = active?.packageName?.take(256)?.toString()
+            fun identity(root: AccessibilityNodeInfo?): ActiveRootMetadata? {
+                if (root == null) return null
+                val pkg = root.packageName?.take(256)?.toString()
+                return ActiveRootMetadata(root.windowId, when { pkg == target -> WindowPackage.TARGET
+                    pkg != null -> WindowPackage.OTHER; else -> WindowPackage.UNKNOWN })
+            }
+            val activeIdentity = identity(active)
+            // Active target ownership is authoritative, even if windows metadata is stale/unavailable.
+            if (activeIdentity?.owner == WindowPackage.TARGET && activeIdentity.id >= 0) {
+                targetWindows.remember(activeIdentity.id, target)
+                roots.removeAll { it === active }; selected = AndroidSnapshotNode(active!!)
+                recorder.contextDiagnostic(CorrelationCounter.ACTIVE_TARGET_ROOT_ACCEPTED)
+                return TargetWindowPolicy.select(activeIdentity, emptyList())
+            }
             windowHandles = windows
             if (windowHandles.size > 32) return TargetWindowDecision(TargetContext.UNCERTAIN)
-            var targetRoot: AccessibilityNodeInfo? = if (activePackage == target) active else null
             val metadata = windowHandles.map { window ->
                 val kind = when (window.type) {
                     AccessibilityWindowInfo.TYPE_APPLICATION -> WindowKind.APPLICATION
@@ -144,24 +171,18 @@ class EchoFlowAccessibilityService : AccessibilityService() {
                     AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> WindowKind.ACCESSIBILITY_OVERLAY
                     else -> WindowKind.OTHER
                 }
-                var owner = WindowPackage.UNKNOWN
-                if (kind == WindowKind.APPLICATION && (window.isActive || window.isFocused)) {
-                    // WindowInfo has no package field. Probe only the root identity, never its UI contents.
-                    val root = if (window.id == activeId) active else (if (Build.VERSION.SDK_INT >= 33) window.getRoot(0) else window.root)?.also(roots::add)
-                    val pkg = root?.packageName?.take(256)?.toString()
-                    owner = when { pkg == target -> WindowPackage.TARGET; pkg != null -> WindowPackage.OTHER; else -> WindowPackage.UNKNOWN }
-                    if (owner == WindowPackage.TARGET) targetRoot = root
-                }
-                WindowMetadata(window.id, kind, window.isActive, window.isFocused, owner)
+                WindowMetadata(window.id, kind, window.isActive, window.isFocused)
             }
-            val decision = TargetWindowPolicy.select(activeId?.takeIf { activePackage == target }, metadata)
-            val root = targetRoot?.takeIf { decision.context == TargetContext.CURRENT && it.windowId == decision.windowId }
-            if (root != null) {
-                roots.removeAll { it === root }
-                selected = AndroidSnapshotNode(root)
+            val recoveryId = TargetWindowPolicy.recoveryWindowId(activeIdentity, metadata, targetWindows.windowId)
+            // Only the cached, previously verified application root may be opened. Never scan other roots.
+            val recoveryWindow = recoveryId?.let { id -> windowHandles.singleOrNull { it.id == id } }
+            val recovered = recoveryWindow?.let { if (Build.VERSION.SDK_INT >= 33) it.getRoot(0) else it.root }?.also(roots::add)
+            val decision = TargetWindowPolicy.select(activeIdentity, metadata, targetWindows.windowId, identity(recovered))
+            if (decision.recovered && recovered != null) {
+                roots.removeAll { it === recovered }; selected = AndroidSnapshotNode(recovered)
+                recorder.contextDiagnostic(CorrelationCounter.CACHED_TARGET_WINDOW_RECOVERED)
             }
-            return if (decision.context == TargetContext.CURRENT && selected == null)
-                TargetWindowDecision(TargetContext.UNCERTAIN) else decision
+            return decision
         }
         try {
             val decision = try { inspect() } catch (_: RuntimeException) {
@@ -182,5 +203,5 @@ class EchoFlowAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() { sessions.stop(); handler.removeCallbacks(correlationTick) }
     override fun onUnbind(intent: Intent?): Boolean { sessions.stop(); handler.removeCallbacks(correlationTick); return super.onUnbind(intent) }
-    override fun onDestroy() { sessions.stop(); handler.removeCallbacks(correlationTick); coalescer.close(); super.onDestroy() }
+    override fun onDestroy() { sessions.stop(); handler.removeCallbacks(correlationTick); sessions.removeSessionListener(observationChanged); targetWindows.clear(); coalescer.close(); super.onDestroy() }
 }
