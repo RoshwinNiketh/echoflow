@@ -16,7 +16,8 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
     /** One source, no walk and no text/description getter, even for ordinary input. */
     fun recordingSource(expectedPackage: String, maxMetadataLength: Int): RecordingSource? {
         if (packageName != expectedPackage) return null
-        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, node.inputType)
+        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, node.inputType) ||
+            (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
         val bounds = Rect().also(node::getBoundsInScreen)
         return RecordingSource(expectedPackage, node.viewIdResourceName?.take(maxMetadataLength),
             node.className?.take(maxMetadataLength)?.toString(),
@@ -32,7 +33,8 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             return value.subSequence(0, minOf(value.length, limits.maxTextLength)).toString()
         }
         val inputType = node.inputType
-        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, inputType)
+        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, inputType) ||
+            (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
         val bounds = Rect().also(node::getBoundsInScreen)
         val actions = node.actionList
         return NodeRead(UiNodeDescriptor(
@@ -47,6 +49,7 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             childIndexPath = emptyList(), inputType = inputType, focusable = node.isFocusable,
             selected = node.isSelected, checked = node.isChecked,
             supportedActions = actions.take(limits.maxActionsPerNode).map { it.id },
+            focused = node.isFocused,
         ), clipped, actions.size > limits.maxActionsPerNode)
     }
 

@@ -83,3 +83,44 @@ semantic usefulness. F2/F3 semantic coverage/selector evaluation may require a l
 explicitly approved, locally minimized inspection view; do not mark them passed from
 counts alone. F7 fingerprints are candidate evidence only, particularly for partial
 trees, window-class changes, ads and dynamic labels. No raw-tree export is implemented.
+
+## Current teaching/replay device protocol — 2026-09-30
+
+The earlier observation-only procedure above is historical. The current UI uses an
+explicit launcher-app picker and physical teaching relay; it has no separate observation
+Start button. Do not equate a compiling APK or passing JVM tests with physical success.
+
+1. Record device/model, Android version, app/package/version, date, commit and repetitions.
+   Build the wrapper targets and install on exactly that physical device using its serial.
+2. Enable EchoFlow accessibility. In EchoFlow confirm Accessibility=true and no active run.
+3. Type a harmless synthetic command; inspect the transcript. Press Teach and select
+   the intended launcher app. Confirm that only its exact package is shown as target.
+4. Demonstrate one harmless tap. Verify visible app effect, not merely injection. Repeat
+   with a long press and a vertical scroll on safe content, pausing until re-armed.
+5. Open an ordinary non-sensitive editable field. Confirm the keyboard is usable and
+   not covered. Type a synthetic term; wait at least 600 ms for settling. If IME submit
+   is supported, submit and verify changed results. Do not use personal/credential text.
+6. Test two overlapping clickable candidates: gesture should forward once; unresolved
+   semantics must block saving rather than guess. Test multitouch,
+   system-edge gestures, magnification and interruption: no unsafe relay should occur.
+7. Switch to another application and return. Confirm foreign interaction was not recorded,
+   overlay was removed, and only a fresh target state rearms teaching. Interrupt an
+   outstanding action and confirm the incomplete demonstration cannot be saved.
+8. Stop at a harmless completion or a credential boundary without entering credentials.
+   Return to EchoFlow, Stop Teaching, choose terminal type and review steps/values/goals.
+   Save or discard explicitly. Capture only redacted summaries in your evidence record.
+9. Run the exact command from a controlled starting state. Confirm each effect on the
+   target app, current package enforcement and zero actions after a learned boundary.
+   An unrelated sign-in prompt must pause, not report learned-task success.
+10. Try changed screens and ambiguous controls. Expect a specific question or bounded
+    timeout. Cancel during a pending gesture/run; no later action may occur. Already
+    accepted transport may finish; record this distinctly from subsequent dispatch.
+11. Check last-run outcome/stopped step. Restart EchoFlow and confirm flows/reports
+    survive, observation/run do not restart, and deletion persists after another restart.
+12. If testing configured AI, use synthetic harmless utterances only. Record paraphrase
+    MATCH/CLARIFY/UNKNOWN behavior separately from deterministic exact replay.
+13. Test semantic mode on an explicitly selected different app. Confirm it never reuses
+    source selectors and asks about unknown prerequisites rather than inventing values.
+14. Repeat each scenario at least five times and after target relaunch. Record expected
+    versus observed result, failure stage and redacted evidence. T1–T14 remain NOT TESTED
+    until their exact judge-equivalent protocol is physically performed.

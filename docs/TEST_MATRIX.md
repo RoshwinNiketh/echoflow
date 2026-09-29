@@ -53,3 +53,13 @@ These are not Samsung T-tests. Their IDs cannot replace or redefine T1–T14.
 For runtime evidence record date, commit, device/OS, app/version, scenario, attempts,
 expected/observed result and redacted evidence. Owners are unassigned until explicitly
 allocated. “Not run” is not a failure result.
+
+## Semantic architecture validation — 2026-09-30
+
+F12 is JVM-only semantic architecture coverage: Flow v3/storage versions and validation,
+DAGs, selector outcomes/scopes/ordinals, gesture relay removal ordering, ambiguous
+candidates, text/IME evidence, safety/terminal outcomes, replay deadlines/cancellation,
+intent proposal validation, privacy projection, numeric/option skills and destination
+mode isolation. Final test counts and artifacts are in IMPLEMENTATION_REPORT.md.
+This does not change any official T1–T14 definition, status, score or pass condition,
+and does not mark F6/F8 or B1–B3 passed. Device action/overlay validation remains outstanding.

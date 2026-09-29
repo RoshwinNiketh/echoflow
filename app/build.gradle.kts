@@ -1,8 +1,16 @@
+buildscript {
+    if (file("google-services.json").exists()) {
+        repositories { google(); mavenCentral() }
+        dependencies { classpath("com.google.gms:google-services:4.4.2") }
+    }
+}
 plugins {
     id("com.android.application")
     kotlin("android")
     kotlin("plugin.serialization")
 }
+
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
 android {
     namespace = "com.echoflow"
@@ -23,5 +31,8 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    implementation(platform("com.google.firebase:firebase-bom:33.16.0"))
+    implementation("com.google.firebase:firebase-ai")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     testImplementation("junit:junit:4.13.2")
 }

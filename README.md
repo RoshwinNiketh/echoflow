@@ -1,63 +1,66 @@
 # EchoFlow
 
-Samsung PRISM Theme 3 — teachable voice automation for Android.
-Kotlin prototype with explicitly activated, package-scoped accessibility snapshots.
-An explicit memory-only teaching recorder is available for developer validation.
-Replay, credential enforcement, persistence and real AI behavior are not implemented.
+Samsung PRISM Theme 3: teachable voice automation for Android. One Kotlin Android
+module with platform views, canonical package-scoped accessibility snapshots, physical
+teaching relay, reviewed Flow v3 storage, deterministic replay, push-to-talk and a
+limited semantic goal runtime. This implementation is **not physically validated**.
+Samsung T1–T14 and bonuses B1–B3 remain NOT TESTED.
 
 ## Build
 
-Use JDK 17 or 21, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`
-or create an ignored `local.properties` with `sdk.dir=<your SDK path>`.
+Use JDK 17 or 21, Android SDK 35 and the checked-in wrapper:
 
-```sh
-./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```powershell
+gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 ```
 
-On Windows use `gradlew.bat`. Output: `app/build/outputs/apk/debug/app-debug.apk`.
-The initial build needs network access for pinned Gradle/Maven dependencies. No API key
-is needed. Never put secrets in source, resources, BuildConfig, or committed properties.
+No Firebase configuration is required for compilation or deterministic modes. APK:
+`app/build/outputs/apk/debug/app-debug.apk`. Never commit local configuration/secrets.
+Restricted environments may need an ignored workspace GRADLE_USER_HOME and
+ANDROID_USER_HOME and `-Pkotlin.compiler.execution.strategy=in-process`.
 
-## Physical-device observation
+## Use and validate on a device
 
-1. Build and install the debug APK: `adb -s DEVICE_SERIAL install -r app/build/outputs/apk/debug/app-debug.apk`.
-2. Open EchoFlow → **Open accessibility settings** → enable **EchoFlow**.
-3. Android 13+ may block accessibility for sideloaded APKs. If required, open Android
-   Settings → Apps → EchoFlow → app info overflow menu → **Allow restricted settings**,
-   then enable the service. See [Android guidance](https://support.google.com/android/answer/12623953?hl=en).
-4. Return to EchoFlow, enter one exact target package, and tap **Start observation session**.
-5. Switch to that app and navigate harmless screens. Return to EchoFlow to inspect
-   metrics and the candidate signature fingerprint; no raw labels are displayed.
-6. Tap **Stop observation and clear snapshots** when done. This clears transient state.
+1. Install the APK on an explicitly chosen physical device. Enable EchoFlow in Android
+   accessibility settings (allow restricted settings for a trusted sideloaded build if required).
+2. Type a harmless command, or grant microphone permission and use push-to-talk.
+   Check the transcript; voice recognition never starts an action by itself.
+3. Tap Teach and explicitly select a launcher app. Demonstrate a tap, long press,
+   ordinary input or vertical swipe. Only the exact selected package is intercepted.
+4. The overlay disappears before forwarding each physical gesture and waits for a
+   changed complete target snapshot. The keyboard is never covered; interception is
+   suspended while the IME is visible. Let text settle for at least 600 ms.
+5. Stop at a harmless completion screen or a payment/authentication boundary. Return
+   to EchoFlow, Stop Teaching, choose terminal type, and inspect command, app, values,
+   actions and goals. Confirm any overlapping semantic target in the review dialog,
+   then save or discard. Unverified or unrepresentable evidence cannot be saved.
+6. Repeat the exact command with Run. Actions require fresh complete state, current
+   node reacquisition and SafetyGate. Cancel at any time. A learned boundary stops
+   dispatch; unrelated authentication is reported as a pause, not successful completion.
+7. Inspect Last run. Restart EchoFlow to verify flow/report retention and IDLE automation.
+   Long-press a learned flow to delete it.
+8. Try semantic transfer only with an explicitly selected destination. This limited
+   runtime asks whenever navigation, prerequisites or verification are unsupported.
+   It never substitutes source-app selectors into the destination.
 
-Observation is IDLE after process restart. Foreign-package contents are never captured;
-their events publish sanitized context transitions and mark prior target data historical.
-Passwords identified by flag/input type are omitted, but ordinary private text remains
-locally in memory while active. No raw tree persistence, Logcat dumps or network exists.
-There are no taps, gestures or other UI actions. No full automation is available.
-Do not enter credentials, OTPs or sensitive data for evaluation.
+Do not enter real credentials, OTPs, card details or personal data for this validation.
+Record device/OS, app/version, commit, date, repetitions and redacted observations;
+see [device protocol](docs/TARGET_APP_EVALUATION.md) and [test matrix](docs/TEST_MATRIX.md).
+Compilation and JVM tests do not prove service, overlay, keyboard, gesture or replay behavior.
 
-Follow the [exact repeated-device protocol and app comparison template](docs/TARGET_APP_EVALUATION.md).
-The project owner reports initial snapshot samples from YouTube, Chrome, Zomato and
-Amazon. Selector stability and recording fidelity still need validation. See [project status](docs/PROJECT_STATUS.md),
-[architecture](docs/ARCHITECTURE.md), [schemas](docs/FLOW_SCHEMA.md), and
-[test matrix](docs/TEST_MATRIX.md). All T1–T14 are NOT TESTED.
+## Optional Firebase
 
-## Teaching recorder validation (F6: NOT TESTED)
+[Firebase setup and limitations](docs/KNOWN_LIMITATIONS.md) describe the optional cloud
+intent adapter. An ignored `app/google-services.json` conditionally enables the Google
+Services plugin. Without it the adapter explicitly reports AI unavailable. Exact
+commands do not require an AI call. Synthesis enrichment and AI UI grounding remain
+unavailable. Verified overlapping demonstrations support explicit target review.
 
-1. Enable the service and start observation for one exact target package as above.
-2. While in EchoFlow press **START TEACHING RECORDING**. It waits for a target snapshot.
-3. Switch to the target and allow the screen to settle before demonstrating a harmless
-   tap, ordinary non-sensitive text edit and scroll. Never enter credentials or personal data.
-4. Return to EchoFlow and press **STOP TEACHING RECORDING**. Inspect recorder state,
-   trace ID, logical action count, structural target metadata and before/after presence.
-   Text bursts should be grouped; scrolling is explicitly SCROLL_UNKNOWN, not replayable.
-5. Compare the safe summary against the demonstrated actions. Record omissions and
-   diagnostics, including missing/ambiguous targets and absent after states. Do not dump
-   traces or UI text to logs/files. Repeat to evaluate coalescing on the actual app.
-6. Start teaching again to verify old actions are replaced. Stop/restart observation to
-   verify the old recording cannot append; a new teaching Start is required.
+Same-app replay keeps the learned navigation route. Exact demonstrated input values
+bind later entity criteria/anchors. Repeated homogeneous result cards can produce a
+scoped first-result selector. Observed count and saved-destination groups can produce
+optional goals with explicit insertion points; hidden or ambiguous controls require
+user help. See [critical pre-device review](docs/PRE_DEVICE_REVIEW.md) for coverage and limits.
 
-Traces remain only in memory; process death loses them. Stop observation clears raw
-snapshots and finalizes teaching, but the structural completed trace remains reviewable
-until a new teaching Start or process death. This is not the final PRISM teaching UX.
+See [architecture](docs/ARCHITECTURE.md), [Flow v3](docs/FLOW_SCHEMA.md),
+[current status](docs/PROJECT_STATUS.md) and [implementation report](docs/IMPLEMENTATION_REPORT.md).

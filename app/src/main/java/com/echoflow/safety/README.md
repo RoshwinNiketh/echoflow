@@ -1,6 +1,8 @@
-# Safety boundary (planned)
+# Safety
 
-Before replay exists, enforce package scope, user confirmation, cancellation, timeouts,
-and rejection of stale or ambiguous nodes. Redact passwords and sensitive text before
-storage, reporting, or any AI request. A model decision must never bypass these checks.
-No safety enforcement engine is implemented by the bootstrap.
+SafetyGate runs on current complete exact-session/package snapshots before every
+service-side platform action, including teaching relay. Password/input-type/API-34 data
+sensitivity and generic authentication/payment semantics stop automation. Unknown,
+stale, incomplete or unreadable state fails closed. Learned handoff boundaries stop
+without dispatch. Device validation remains required; custom mislabeled widgets remain
+an uncertainty, not an assurance of universal credential recognition.

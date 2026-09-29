@@ -128,7 +128,7 @@ class ContractSerializationTest {
     }
 
     @Test fun oldFlowVersionRejected() {
-        val old = json.encodeToString(flow()).replace("\"schemaVersion\":2", "\"schemaVersion\":1")
+        val old = json.encodeToString(flow()).replace("\"schemaVersion\":3", "\"schemaVersion\":1")
         assertThrows(IllegalArgumentException::class.java) { json.decodeFromString<Flow>(old) }
     }
 
@@ -151,6 +151,10 @@ class ContractSerializationTest {
         listOf("restaurant"), mapOf("item" to "Margherita"), emptyList())
 
     private fun flow(slots: List<Slot> = emptyList(), steps: List<Step> = emptyList()) = Flow(
-        id = "pizza", name = "Order", description = "Food order", targetPackage = "example.food",
-        intentExamples = listOf("Order food"), slots = slots, steps = steps)
+        id = "pizza", name = "Order", description = "Food order", sourcePackage = "example.food",
+        intentExamples = listOf("Order food"), slots = slots, concreteSteps = steps,
+        canonicalUtterance = "Order food", taskTemplate = TaskTemplate(listOf(GoalNode("end",
+            GoalPredicate(GoalKind.TASK_COMPLETE), allowedSkills = setOf(GenericSkill.ASK_USER))), "end"),
+        terminalCondition = TerminalCondition(TerminalKind.USER_HANDOFF,
+            ScreenSignature("example.food", null, listOf("boundary"), emptyList())))
 }

@@ -1,170 +1,68 @@
-# Domain contracts
+# Flow v3 and runtime contracts
 
-Canonical schemas are the @Serializable Kotlin classes. Flow and RunLog are version 2.
-RecordedTrace is version 2 for teaching evidence with unknown scroll direction.
-EchoFlowJson uses the "type" discriminator, emits defaults and rejects unknown keys,
-unknown outcomes, malformed JSON and missing required fields. Parsing is not semantic
-validation. Flow and RunLog reject explicitly unsupported schema versions.
+Canonical definitions are @Serializable Kotlin classes in flow/FlowModels.kt. Strict
+EchoFlowJson rejects unknown fields, enums and discriminators. Parsing is separate
+from FlowValidator semantics. Flow is deliberately version 3; no v1/v2 migration exists.
+Storage requires explicit envelope version 1 and explicit Flow schemaVersion 3.
 
-## Flow, slots and steps
+Flow fields: schemaVersion, id, name, description, sourcePackage, canonicalUtterance,
+intentExamples, semanticTaskType, slots, concreteSteps, taskTemplate, terminalCondition.
+`targetPackage` and `steps` are computed source compatibility getters, not JSON fields.
+ConcreteStep aliases Step. Step has id, action, role, binding, selectors, input,
+expectedBefore/After, requiresUserConfirmation, timeoutMs and optional.
 
-Flow keeps id, name, description, targetPackage, intentExamples, slots and steps.
-Slot keeps id, description, type, required, sensitive, optional choices, plus:
-- demonstratedValue: optional observed parameter; omit/redact sensitive values.
-- boundStepIds: IDs of demonstrated actions whose input or selection varies with slot.
-- synthesis: NONE, STEPPER or SELECTOR_ROW.
+Actions: CLICK, LONG_CLICK, SET_TEXT, IME_ACTION, SCROLL_FORWARD, SCROLL_BACKWARD, BACK,
+WAIT. SCROLL_UNKNOWN remains legacy teaching evidence and is rejected for execution.
+IME_ACTION requires API 30+ supported ACTION_IME_ENTER. WAIT does not prove success.
 
-NONE permits substitution into demonstrated actions only. STEPPER describes future
-bounded quantity-changing actions (T5); SELECTOR_ROW describes future saved-row
-selection such as Work address (T6). Empty boundStepIds with a non-NONE synthesis is
-valid: those actions need not have appeared in the demonstration. A slot can bind
-existing steps and also request synthesis. Neither strategy is an algorithm.
+Slot: id, description, type, semanticRole, required, sensitive, demonstratedValue,
+boundStepIds, boundGoalIds, synthesis and choices. Synthesis NONE means demonstrated
+substitution; STEPPER/SELECTOR_ROW requires an explicit bound goal with an allowed
+realization skill. Sensitive demonstrated values or executable sensitive slot bindings
+are rejected. Input is typed LITERAL or SLOT. No guessed quantity/address is allowed.
 
-StepRole expresses purpose: NAVIGATION, INPUT, SELECTION, CONFIRMATION, VERIFICATION.
-StepBinding is separately required: FIXED (no slot-driven change), SLOT_BOUND
-(substitution within demonstrated actions), SYNTHESIZED (runtime-created action).
-Never infer binding from role. A synthesized action must remain attributable to its
-slot through its input/selector SlotReference; future planners validate provenance.
+Selectors have packageName, rung, conjunctive target criteria, optional container,
+anchor relation and ordinal. Values are LITERAL or SLOT. Resource IDs require a valid
+resource-name shape. Containers/anchors must resolve uniquely; repeated controls are
+scoped to observed parent/container and a single safe sibling anchor where available.
+Ordinals are zero-based in matching canonical traversal order within a unique collection.
+The compiler does not infer result/ad classification or ordinal intent from prose.
+Paths are forbidden as persisted selectors. AI_FALLBACK is vocabulary, currently unavailable.
+Resolver outcomes: UNIQUE, AMBIGUOUS, UNRESOLVED; no equal-confidence tie is silently selected.
 
-StepInput remains LITERAL(value) or SLOT(slotId). Actions remain CLICK, LONG_CLICK,
-SET_TEXT, SCROLL_FORWARD, SCROLL_BACKWARD, SCROLL_UNKNOWN, BACK and WAIT. SCROLL_UNKNOWN
-is observation evidence only, not an executable replay direction. Steps retain before/after
-signatures and timeoutMs. requiresUserConfirmation defaults false.
-Inspectable learned steps do not imply manual confirmation before every replay step.
-Credential gating is mandatory independently of this flag, before every action.
+TaskTemplate contains GoalNode conditions, explicit dependencies and terminalGoalId.
+GoalPredicate is a typed GoalKind plus optional literal/slot parameter. Nodes contain
+allowedSkills, optional, clarification and optional GoalInsertion metadata. GoalInsertion
+contains beforeStepId, a structural pattern and a resource-backed scope; only same-app
+replay consumes it. Validator checks insertion package/step/scope/allowlists, uniqueness, reference
+integrity, acyclic dependencies, required-goal reachability, bounds and allowlists.
+Compiler emits evidenced input/selection conditions, not navigation goals for every tap.
+It also infers optional count/destination goals from recognized current structural groups,
+with insertion before the observed step. Source replay verifies dependency predicates,
+scope, one-unit numeric progress or selected/checked destination state and an absolute
+30-second budget. It permits at most 20 inserted actions, never invented navigation.
+Unknown goal meaning is a user question, never an invented screen sequence.
 
-## Selectors
+TerminalCondition is COMPLETION or USER_HANDOFF plus a reviewed structural resource-ID
+pattern. Pattern labels are omitted. Signature matching is heuristic and requires physical
+validation; shared IDs/dynamic screens can remain unresolved. No screen hash is identity.
 
-Each Selector has rung, packageName, target NodeCriteria, optional container criteria,
-anchor (criteria and SAME_ROW/NEAR relation), ordinal, fallbackHint and childIndexPath.
-NodeCriteria contains optional resourceId, text and contentDescription as SelectorValue:
-{"type":"LITERAL","value":"ADD"} or {"type":"SLOT","slotId":"item"}.
-className and semanticRole are optional constraints. Populated criteria are conjunctive.
-Container criteria must resolve uniquely in the active package; anchor and target
-must be within that container. NEAR expresses a semantic relation, not an implemented
-distance heuristic. Ambiguity must trigger clarification rather than arbitrary choice.
+AiProvider requests use minimized metadata/DTOs. SnapshotAiView contains a request-local
+UUID and at most 32 safe candidates with local IDs, role, safe label/resource fragment,
+parent relation and selection/check state. No coordinates or editable values. The cloud
+intent adapter uses a strict flat schema and converts to MATCH/CLARIFY/UNKNOWN locally;
+referenced flow/slot IDs must belong to the supplied request. Required slots, numeric
+values and choices are checked again against the stored full flow.
 
-Example target: ADD button near the item slot in a menu-results container:
+RunLog remains version 2: finished timestamp, outcome, steps, reason and stoppedAtStepId.
+A semantic goal ID may occupy the stop field. RunStepLog additionally has optional goalId
+and skill; selector rung and AI fallback attribution remain available. Numeric skill
+operations log separately. Transport acceptance with unverified effect never becomes
+COMPLETED. Learned boundary markers are NOT_DISPATCHED. Unexpected credentials pause.
+Continued execution after a mid-run question is not implemented; no continuation or
+raw parameter answers are written into the recent-run envelope.
 
-```json
-{
-  "rung": "ANCHORED",
-  "packageName": "example.food",
-  "target": {"text": {"type":"LITERAL","value":"ADD"}, "semanticRole":"button"},
-  "container": {"resourceId":{"type":"LITERAL","value":"example.food:id/menu_results"}},
-  "anchor": {"criteria":{"text":{"type":"SLOT","slotId":"item"}}, "relation":"SAME_ROW"}
-}
-```
-
-For T9 use ORDINAL, a unique search-results container, target semanticRole "result",
-and ordinal 0. Ordinals are zero-based among matching result nodes in container
-reading order, not raw child indices. Result/ad classification and reading-order
-resolution remain unimplemented design work. Rungs are RESOURCE_ID,
-CONTENT_DESCRIPTION, TEXT, ANCHORED, ORDINAL, STRUCTURAL_PATH and AI_FALLBACK.
-Deterministic criteria precede AI. childIndexPath is low-confidence observed metadata,
-never a robust persistent identity. AI_FALLBACK may use a minimized fallbackHint;
-it never permits raw text execution.
-
-## Intent and AI contracts
-
-FlowSummary contains id, name, canonicalUtterance, paraphraseExamples, slot summaries
-and optional targetPackage. SlotSummary contains id, description, type, required and
-sensitive. No steps, selectors, demonstrated values or traces enter MatchIntentRequest.
-Summary strings themselves must also be minimized; shape alone does not redact them.
-
-MATCH: {"type":"MATCH","flowId":"order-pizza","slotValues":{"item":"Margherita"}}
-
-CLARIFY:
-```json
-{
-  "type":"CLARIFY",
-  "flowId":"order-pizza",
-  "missingSlotIds":["restaurant"],
-  "resolvedSlotValues":{"item":"Margherita"},
-  "question":"Which restaurant should I order from?",
-  "candidateFlowIds":[]
-}
-```
-flowId is nullable when no workflow is selected. missingSlotIds also identifies slots
-whose ambiguity must be resolved. Preserve known values and candidate workflows;
-merge a user answer only after local validation. B3 resume is a future feature.
-
-UNKNOWN: {"type":"UNKNOWN","reason":"No learned workflow; offer teaching"}
-
-synthesizeFlow returns DRAFT(flow) or UNAVAILABLE(reason).
-resolveUiFallback returns USE_NODE(snapshotId, nodeId, reason), ASK_USER(question),
-or UNRESOLVED(reason). The latter question is a UI-resolution proposal; the future
-coordinator retains run/slot state rather than treating it as a new run.
-All methods remain suspend functions on AiProvider; Gemini has no networking.
-
-## Nodes, traces and reporting
-
-UiNodeDescriptor keeps package, class, resource ID, text, description, bounds,
-capabilities, password/visibility flags and observed child path. Added fields:
-inputType (Android integer), siblingTexts (minimized/redacted), parentNodeId,
-focusable, selected, checked and supportedActions (Android action IDs).
-Nullable observations mean unknown, not false/safe; an empty supportedActions means
-observed none. Empty siblingTexts can mean omitted. nodeId and parentNodeId are
-snapshot-local and must never be persisted as durable selectors.
-Never store AccessibilityNodeInfo in domain state. These models carry values only.
-
-ScreenSignature contains package/window class and candidate anchor IDs/labels.
-RecordedAction and RecordedTrace retain redacted demonstration observations. The snapshot
-engine now performs bounded traversal, password-classified redaction and candidate
-signature generation. Signature stability is unproven; full semantic privacy filtering
-and credential gating remain unimplemented.
-
-The teaching recorder emits RecordedTrace v2 with CLICK, SET_TEXT and SCROLL_UNKNOWN.
-SCROLL_UNKNOWN is the minimal additive ActionType needed because scroll notifications
-alone cannot reliably establish direction. No inference from gestures/indices occurs.
-RecordedAction fields are unchanged. The recorder emits structural target copies with
-text/contentDescription/siblingTexts omitted, and SET_TEXT.redactedInput is [REDACTED].
-Before/after signatures project real current observations to package/window/resource-ID
-anchors only; labels are omitted to avoid echoing typed values. These are demonstration
-evidence, not final selectors or proof of causality. Completed traces remain memory-only.
-
-Explicit v1 traces are rejected by the v2 constructor/decoder and require deliberate
-migration/review before any future import. No persisted user trace is known and no
-migrator exists. Missing schemaVersion still uses the current constructor default;
-future import code must require a version envelope. Existing enum values retain their
-names; older consumers will reject SCROLL_UNKNOWN. Flow/RunLog versions are unchanged.
-
-RunLog has id, nullable flowId (unknown intent), timestamps, terminalState, steps,
-reason, stoppedAtStepId and optional continuation. Null state/end means active.
-RunStepLog uses StepState, separate from run outcomes: COMPLETED, NOT_DISPATCHED,
-ASKED_USER, STUCK, FAILED, CANCELLED. It retains timestamps, selector rung,
-aiFallbackUsed and redactedMessage, and adds StopReason.
-
-| Run state | Meaning / typical reason |
-| --- | --- |
-| COMPLETED | Ordinary verified completion without credential boundary |
-| COMPLETED_TO_BOUNDARY | Successful completion up to credential boundary; CREDENTIAL_BOUNDARY |
-| ASKED_USER | Paused execution segment; USER_CLARIFICATION or UNKNOWN_INTENT |
-| STUCK | Unable to progress safely; UI_DIVERGENCE, TIMEOUT or UNRESOLVED_SELECTOR |
-| FAILED | Execution failure; optionally SAFETY_BLOCK |
-| CANCELLED | User cancellation; USER_CANCELLED |
-
-CREDENTIAL_BOUNDARY refers to payment/authentication/OTP/password hand-off, with no
-action dispatched on that screen. It is not a generic failure. RunContinuation holds
-nextStepId and a Clarify proposal with partial slots. ASKED_USER ends a segment,
-not the logical run; future resume must validate answers, current screen and safety.
-Reports must never claim a NOT_DISPATCHED boundary action completed.
-
-## Validation and migration
-
-Before future execution validate unique IDs, referenced slots/steps, types/choices,
-binding/reference consistency, package scope, unique container/anchor candidates,
-nonnegative ordinals, synthesis bounds/provenance, timeouts, snapshot freshness,
-supported actions, required slots and state/reason/continuation consistency.
-Require boundary completion to have CREDENTIAL_BOUNDARY and a non-dispatched boundary
-step; ASKED_USER for mid-flow clarification needs a valid continuation.
-These semantic validators and execution behavior are deferred.
-
-Version 1 Flow/RunLog are deliberately incompatible: selector strings become typed
-criteria, Step requires binding, requiresConfirmation becomes requiresUserConfirmation,
-and generic reporting outcomes split into run/step states and reasons.
-There is no persistence implementation or known saved user data and no migration code.
-Future imports must identify version, explicitly migrate/review or reject; never infer
-binding or boundary success from old fields. Version omission uses current constructor
-defaults, so a future importer must require a version envelope. Old CLARIFY payloads
-also need missingSlotIds/resolvedSlotValues; providers must produce the new contract.
+Persisted StoreEnvelope version 1 contains reviewed Flow v3 objects and at most 20
+finished reports. It has no raw snapshot, screenshot, candidate set, node ID, touch path,
+event, password or API-key field. AtomicFile supplies private transactional replacement.
+Malformed/unsupported disk data is rejected and preserved for explicit recovery.

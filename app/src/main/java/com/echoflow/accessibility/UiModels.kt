@@ -30,6 +30,7 @@ data class UiNodeDescriptor(
     val checked: Boolean? = null,
     // Android accessibility action IDs; null means not observed, empty means none.
     val supportedActions: List<Int>? = null,
+    val focused: Boolean = false,
 )
 
 /** Stable anchors are candidates until tested; no hashing algorithm is implemented. */

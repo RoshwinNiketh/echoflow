@@ -1,18 +1,16 @@
 package com.echoflow.ai
 
 import com.echoflow.accessibility.ScreenSignature
-import com.echoflow.accessibility.UiNodeDescriptor
 import com.echoflow.flow.Flow
 import com.echoflow.flow.FlowSummary
 import com.echoflow.flow.Step
 import com.echoflow.intent.IntentDecision
-import com.echoflow.recording.RecordedTrace
 import com.echoflow.replay.UiResolution
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class SynthesizeFlowRequest(val trace: RecordedTrace, val userGoal: String)
+data class SynthesizeFlowRequest(val draft: Flow, val userGoal: String)
 
 @Serializable
 sealed class FlowSynthesisResult {
@@ -28,9 +26,7 @@ data class MatchIntentRequest(val utterance: String, val availableFlows: List<Fl
 @Serializable
 data class ResolveUiFallbackRequest(
     val step: Step,
-    val snapshotId: String,
-    val screen: ScreenSignature,
-    val candidates: List<UiNodeDescriptor>,
+    val view: SnapshotAiView,
 )
 
 /** Implementations return typed data only. Decisions are proposals, never execution authority. */

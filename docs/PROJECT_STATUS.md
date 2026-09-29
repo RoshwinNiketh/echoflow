@@ -1,175 +1,44 @@
-# Project status
+# Project status — 2026-09-30
 
-Bootstrap date: 2026-09-26. Samsung PRISM Theme 3: teachable voice automation for Android.
+Branch: feat/semantic-flow-engine. Starting commit/main:
+a17252cf177bef2461f0def5b984a9adf30d50cd. Implementation changes remain uncommitted.
 
-Implemented: single app module, session controls and metrics UI, canonical bounded
-accessibility snapshot engine with service integration, domain contracts, strict AI
-JSON parsing, AiProvider interface, non-networking Gemini stub, memory-only teaching
-recorder with safe developer summaries, memory-only event diagnostics, and JVM tests.
+Implemented: Flow v3 and graph validation, strict transactional storage, local SafetyGate,
+current service action port, deterministic same-app replay, redacted run reports,
+physical overlay relay/evidence/compiler/review, ordinary text debounce and constrained
+IME inference, push-to-talk/text input, exact/UNKNOWN/initial CLARIFY routing, optional
+Firebase structured intent matching, privacy projection, and a limited goal/skill runtime.
 
-Not implemented: persistence, synthesis, intent matching,
-replay, safety enforcement, speech, real AI calls, local model, cross-app automation.
-The project owner has supplied real-device snapshot feasibility samples (below).
-Recorder fidelity is not yet device-tested. T1–T14 remain NOT TESTED.
+Critical review added target confirmation, later input binding, homogeneous first-result
+derivation and observed count/destination insertion in normal concrete replay. See
+PRE_DEVICE_REVIEW.md for fresh test/build evidence and main-rubric assessments.
 
-Build validation (2026-09-26): `gradlew.bat :app:assembleDebug :app:lintDebug --offline`
-completed successfully using JDK 21, Gradle 8.11.1, SDK 35 and Build Tools 35.0.0.
-Android lint: no issues found. APK: `app/build/outputs/apk/debug/app-debug.apk`.
-That bootstrap run was compile/static-analysis evidence only; it ran no unit,
-instrumentation, or physical-device tests. T1–T14 remain NOT TESTED.
+Not complete: broad semantic teaching enrichment, heterogeneous result/ad classification,
+AI UI grounding, full cross-app navigation/prerequisite planning, hidden/ambiguous
+quantity/address navigation, screenshot capture, App Check
+provider integration and mid-run clarification continuation. These paths ask or report
+unavailable rather than pretending to execute. See KNOWN_LIMITATIONS.md.
 
-Local setup note: Java's Gradle distribution download failed with a connection error.
-The official ZIP was downloaded separately, verified against its official SHA-256,
-and placed in the ignored wrapper cache. The generated wrapper then built successfully.
-SDK/tools and dependency caches are local and ignored, as is local.properties.
+Validation is JVM/build/static analysis only; no emulator, instrumentation or physical
+Android device was used for this pass. Samsung T1–T14 and B1–B3 remain NOT TESTED.
+F1/F3/F4/F6/F7/F8 remain NOT TESTED. The prior 134 tests remain, with Flow serialization
+fixtures deliberately updated to v3. New semantic/safety/runtime tests are described
+in IMPLEMENTATION_REPORT.md, including final counts and build/lint evidence.
 
-## Contract refinement
+## Owner-reported physical snapshot evidence (historical)
 
-Contract refinement (2026-09-27): official Samsung T1–T14 and bonuses now map to the
-supplied rubric; internal feasibility uses F IDs. Added Flow/RunLog v2 contracts for
-slot synthesis, scoped/anchored/ordinal selectors, independent binding, compact flow
-summaries, partial clarification, continuation and boundary reporting. Added node
-metadata and gesture capability declaration. No runtime feature implementation.
-Validation on 2026-09-27: `gradlew.bat :app:assembleDebug :app:testDebugUnitTest
-:app:lintDebug` passed with JDK 21 and the pinned toolchain. JUnit: 16 tests,
-0 failures, 0 errors, 0 skipped. Lint: no issues found. F9 is PASSED for JVM contracts
-only. T1–T14, B1–B3 and F1–F8 remain NOT TESTED. No physical/runtime evidence added.
+Device, OS/app versions, screen names, dates and repetition counts were not supplied.
+These samples support initial snapshot feasibility only, not automation correctness.
 
-Changed files: AGENTS.md, app/build.gradle.kts, UiModels.kt, AiProvider.kt,
-FlowModels.kt, IntentDecision.kt, RunModels.kt, accessibility_service_config.xml,
-ARCHITECTURE.md, FLOW_SCHEMA.md, TEST_MATRIX.md, PROJECT_STATUS.md, DECISIONS.md,
-KNOWN_LIMITATIONS.md and README.md. Added FlowSummary.kt and ContractSerializationTest.kt.
-Flow/RunLog v2 requires explicit migration/review or rejection of v1 imports; no
-persistence or migration implementation exists. See FLOW_SCHEMA.md for details.
+| App | Reported nodes (visited / normalized / pruned where supplied) | Duration | Incomplete reasons |
+| --- | --- | --- | --- |
+| YouTube | 31–45 (other counts unspecified) | 47–51 ms | NONE |
+| Chrome | 13 (other counts unspecified) | 160 ms | NONE |
+| Zomato | 162 / 162 / 118 | 277 ms | NONE |
+| Amazon | 36 / 36 / 33 | 18 ms | NONE |
 
-## Snapshot feasibility follow-up
-
-Initial app samples are now available, but repeated selector/signature stability still
-needs physical evidence. Explicit start/stop, exact package scoping, bounded traversal and
-password-classified redaction are now implemented, without persistence/network transfer.
-Observe resource IDs, labels, descriptions, classes, bounds, action capabilities,
-hierarchy paths, null roots, and dynamic content. Repeat the same navigation at least
-five times and across app relaunches. Record observed stability, ambiguity, and gaps.
-Advance only after evidence shows whether reliable selectors are feasible; a negative
-finding is valid and must be recorded rather than hidden by building more machinery.
-
-## Snapshot implementation — 2026-09-27
-
-One engine now emits normalized immutable local snapshots with parent/sibling context,
-deterministic IDs/pruning, candidate signatures, explicit outcomes and metrics. Service
-alone owns the Android connection; capture-scoped handles never enter repository state.
-Session invalidation rejects late results; Stop and service interruption clear data.
-Diagnostics show safe metrics and a candidate fingerprint, not captured labels.
-AiProvider and Flow/Slot/Selector/RunLog/IntentDecision contracts are unchanged.
-
-Validation: `gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --offline`
-passed using JDK 21 and the pinned toolchain. After production-correctness corrections,
-68 JVM tests pass: 43 snapshot tests, 9 coalescer tests and all 16 unchanged contract
-tests; 0 failures/errors/skips. Lint: no issues found. The required non-offline command
-`gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` also passed.
-Evidence: app/build/test-results/testDebugUnitTest/TEST-*.xml and
-app/build/reports/lint-results-debug.txt. APK: app/build/outputs/apk/debug/app-debug.apk.
-No instrumentation, emulator or physical-device testing was run by the agent during
-that implementation. The project owner subsequently supplied the snapshot samples
-below. They do not validate recording, selectors or credential safety. Time-budget
-and privacy limits are in KNOWN_LIMITATIONS.md.
-
-Added: accessibility/AccessibilitySessionController.kt, AccessibilitySnapshotEngine.kt,
-AndroidSnapshotNode.kt, SnapshotModels.kt, SnapshotPolicies.kt, plus
-app/src/test/java/com/echoflow/accessibility/SnapshotEngineTest.kt.
-Modified: MainActivity.kt, EchoFlowAccessibilityService.kt, strings.xml, AGENTS.md,
-README.md and documentation (ARCHITECTURE, PROJECT_STATUS, DECISIONS,
-KNOWN_LIMITATIONS, METRICS, TARGET_APP_EVALUATION, TEST_MATRIX, DEMO_SCRIPT and
-the stale observation-implementation note in FLOW_SCHEMA).
-
-## Production-correctness corrections
-
-Defaults now allow 2,000 nodes and 4,000 child requests, retaining depth 24 and a
-provisional 500 ms deadline. All remain configurable. A synthetic 1,200-node fixture
-is complete under count limits and prunes to 61 nodes; its frozen clock provides no
-physical timing evidence. Protective limits are not a substitute for post-walk pruning.
-
-Foreign-package events publish sanitized PACKAGE_MISMATCH safety metadata, never node
-contents. currentSnapshot becomes null; the last complete snapshot is historical and
-the UI labels it not-current. Context revisions reject concurrent stale publication.
-Returning target events can capture fresh snapshots. This is distinct from null root.
-
-CaptureCoalescer holds one metadata request/timer: prompt first capture, one trailing
-capture after a content burst, immediate window-state preemption. Stop/restart and
-foreign events cancel pending work; session/revision/ticket guards reject stale callbacks.
-Added CaptureCoalescer.kt and CaptureCoalescerTest.kt. No replay, actions, credential
-detection, Gemini, recording or persistence was added in that correction milestone.
-
-## Physical snapshot evidence supplied for the teaching milestone
-
-Source: project owner's task brief; the agent did not run these measurements. Device,
-Android/app versions, screen names, measurement dates and repetition counts were not
-provided. No broader pass claim is inferred from these samples.
-
-| App | Reported nodes (visited / normalized / pruned where supplied) | Capture duration | Incomplete reasons | IDs / visible text / descriptions / actionable | Max depth |
-| --- | --- | --- | --- | --- | --- |
-| YouTube | 31–45 nodes (other counts unspecified) | 47–51 ms | NONE | Not supplied | Not supplied |
-| Chrome | 13 nodes (other counts unspecified) | 160 ms | NONE | Not supplied | Not supplied |
-| Zomato | 162 / 162 / 118 | 277 ms | NONE | 6 / 37 / 3 / 25 | 14 |
-| Amazon | 36 / 36 / 33 | 18 ms | NONE | 21 / 8 / 11 / 12 | 6 |
-
-These support initial snapshot feasibility on actual target apps. F3 selector stability,
-F6 recorder event fidelity and F8 credential detection remain NOT TESTED. Samsung
-T1–T14 and B1–B3 remain NOT TESTED. No snapshot-engine redesign was necessary.
-
-## Teaching recorder
-
-Implemented: explicit in-memory teaching states bound to the observation session,
-structural source resolution, CLICK/SET_TEXT/SCROLL_UNKNOWN evidence, bounded burst
-coalescing, strict current before/after evidence, immutable trace views, 200-action
-limit, and safe state/action summaries. The unchanged snapshot coalescer still owns
-capture scheduling; source nodes are copied/released synchronously by the service.
-Observation stop/restart completes and stops the bound trace; new teaching resets it.
-
-RecordedTrace v2 deliberately records unknown scroll direction. Existing action fields
-are unchanged; text/description/sibling content and signature labels are omitted from
-emitted traces. SET_TEXT retains only [REDACTED]. No AI, replay, storage, voice or
-network feature was added. T1's command/confirmation/save experience is still absent.
-
-Prior teaching validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
-passed. All 113 JVM tests pass: 43 teaching, 18 contract, 43 snapshot and 9 capture-
-coalescer tests, with 0 failures/errors/skips. Android lint reports no issues found.
-Results: app/build/test-results/testDebugUnitTest/TEST-*.xml and
-app/build/reports/lint-results-debug.txt. No recorder instrumentation/device tests were
-run by the agent. F6 remains NOT TESTED; use the developer protocol in README.md.
-
-## Teaching event diagnostics (2026-09-27)
-
-The project owner reports physical teaching trials on `com.application.zomato` and
-`com.android.chrome`: scrolling produced SCROLL_UNKNOWN, while obvious taps and
-ordinary text entry were absent from the trace. Whether those notifications were
-not delivered or rejected by recorder gates remains unresolved. No device/app
-versions, repetitions or diagnostic counter readings were provided. F6 is not
-passed; its prescribed validation remains outstanding. T1�T14 remain NOT TESTED.
-
-Added fixed, saturating Long counters for received click/text/scroll/focus/selection/
-window-state/window-content events. Each action type has an independent pipeline:
-target/foreign, source presence/package match/skipped inspection/read failure,
-current-before availability, resolution, accepted, duplicate/coalesced and omitted,
-with first-rejecting-gate counters. Unreached gates remain zero. Source-missing means
-an inspected null source, not a privacy skip or a failed getter. ACCEPTED counts new
-actions; duplicate/coalesced events form a separate outcome, not another omission.
-Context counts distinguish target, own and other/unknown packages. CONTEXT_LOSSES
-counts episodes of published unavailable/incomplete/mismatched canonical evidence;
-repeated failures count once until a complete target snapshot rearms the counter.
-
-The service now subscribes to VIEW_FOCUSED and VIEW_SELECTED for diagnostics only;
-they create no actions and do not schedule target snapshots. Foreign events still
-invalidate package context without reading foreign source contents or trees.
-The existing resolver, recording gates, SCROLL_UNKNOWN and snapshot schedule for
-previously supported event types are unchanged. The developer summary exposes only
-fixed labels and counts for these diagnostics, never event/source text or package
-names. No event history is kept. New teaching Start resets counters, Stop preserves
-a frozen inspectable view, and process death loses all diagnostics.
-
-Validation: `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
-passed. All **134 JVM tests** passed (64 teaching including 21 new diagnostics tests,
-18 contract, 43 snapshot, 9 coalescer); zero failures/errors/skips. Debug APK assembled;
-Android lint reports no issues found. No new device testing was performed by the
-agent. Next: repeat target-app tap/text/scroll trials and compare raw delivery with
-per-type omission gates before considering any policy or fallback changes.
+Zomato sample metadata: 6 resource IDs, 37 visible texts, 3 descriptions, 25 actionable,
+max depth 14. Amazon: 21 IDs, 8 texts, 11 descriptions, 12 actionable, max depth 6.
+The owner also reported Zomato/Chrome event-recording trials with SCROLL_UNKNOWN while
+obvious taps/text were absent. This motivated physical gesture relay; it does not prove
+that the new mechanism works. Repeat the new protocol on the actual target device.

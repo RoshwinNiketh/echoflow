@@ -83,3 +83,50 @@ safety state. A transition invalidates currentSnapshot and advances a context re
 so an older target capture cannot overwrite it. Historical data is not actionable.
 Traversal budgets protect resources; pruning operates after bounded full collection,
 not by making the walker stop at an artificially small node count.
+
+## Semantic runtime decisions — 2026-09-30 (supersedes deferred bootstrap behavior)
+
+- Flow v3 is deliberately incompatible with v2; strict storage envelopes require explicit
+  versions and reject unsupported data rather than guessing a migration.
+- AtomicFile is the small transactional alternative to DataStore; no database/module
+  is added. Only reviewed flows and bounded finished redacted reports enter disk.
+- One canonical capture engine remains; action reacquisition is a bounded synchronous
+  current-descriptor path inside the service, not another tree walker.
+- Physical gestures authorize teaching transport. Ambiguous hit candidates are retained
+  and forwarded, but unresolved meaning blocks synthesis/save. Android click events
+  are not the authoritative teaching signal.
+- Overlay/IME recovery uses only a session-verified target window, never foreign content.
+  IME visibility suspends interception; no individual keyboard key taps are recorded.
+- Every platform action path repeats local SafetyGate and exact session/token checks.
+  Transport completion never alone proves action or goal success.
+- Intent is exact-first; configured Firebase cloud matching is a strict, replaceable
+  adapter. BoM 33.16.0/firebase-ai 16.2.0 is pinned to the existing toolchain. Config is
+  ignored/optional, Google Services plugin conditional, no embedded key.
+- GoalGraph describes evidenced conditions, not copied navigation steps. The limited
+  SkillLibrary asks when a goal's meaning, prerequisites or control grounding are unknown.
+  It accepts no source-package selector in semantic mode and caches no new realizations.
+- Raw snapshots, screenshot capture and touch paths have no storage/network route.
+  PrivacyProjection separates model DTOs from normalized UI state.
+- Initial slot clarification is supported. Mid-run resumable continuations, full semantic
+  enrichment, scroll-search and screenshot capture are explicitly deferred, with no
+  false runtime or physical pass claims. See the current implementation report.
+
+## Critical pre-device review — 2026-09-30
+
+- Verified teaching overlaps use behavioral/containment resolution and human target
+  confirmation; they no longer make the entire demonstration inherently unsavable.
+- Exact unique ordinary demonstrated input values propagate into later criteria/anchors.
+  Resource alternatives cannot bypass an entity's variable value.
+- First-result ordinals require a recognized scroll collection, repeated homogeneous
+  card templates and exactly one equivalent actionable target per card. Weak collections
+  retain confirmation rather than guessed order. No labels identify an app or judge flow.
+- Optional count/destination goals carry same-app insertion step, observed structural
+  state and unique scope. Normal replay keeps concrete navigation, checks dependencies,
+  verifies each inserted skill and retains the original absolute deadline.
+- The separate semantic mode ignores source insertion metadata. No bonus execution
+  capability was expanded; only its credential report marker/stop ID were corrected.
+- IntentDispatch is the shared injectable exact/provider/local-validation path used by
+  the Activity and synthetic provider tests. Firebase remains optional and unavailable
+  explicitly when unconfigured.
+- RunReport presents learned handoff as success only up to that boundary. Credential
+  blocks are NOT_DISPATCHED; questions, stuck, cancellation and failure are not success.

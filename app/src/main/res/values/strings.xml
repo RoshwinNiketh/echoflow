@@ -1,22 +1,4 @@
 <resources>
     <string name="app_name">EchoFlow</string>
-    <string name="bootstrap_message">EchoFlow — observation and teaching diagnostics\n\nStart observation for one exact target package. Bounded UI snapshots remain in memory; ordinary visible text may be private. Teaching is a separate explicit Start/Stop control and collects structural demonstration evidence only. No replay, disk storage, or network transmission. No UI actions are performed.\n\nUse harmless screens only. Start teaching, switch to the target app, demonstrate, then return and stop teaching. Disable access in Android settings at any time.</string>
-    <string name="accessibility_description">EchoFlow observes bounded UI snapshots only during an explicitly started, package-scoped session. Password-classified text is omitted. Stop clears in-memory snapshots. No actions or network transmission.</string>
-    <string name="open_accessibility_settings">Open accessibility settings</string>
-    <string name="target_package_hint">Exact target package (org.example.app)</string>
-    <string name="start_observation">Start observation session</string>
-    <string name="stop_observation">Stop observation and clear snapshots</string>
-    <string name="invalid_target">Enable the service and enter a valid third-party package identifier.</string>
-    <string name="session_idle">IDLE — nothing is observed</string>
-    <string name="session_active">ACTIVE\nSession: %1$s\nTarget: %2$s</string>
-    <string name="observation_status">Service enabled: %1$s\n%2$s\n</string>
-    <string name="no_snapshot">Latest result: %1$s\nNo current snapshot. Last complete snapshot: %2$s</string>
-    <string name="snapshot_currency">Snapshot current for latest result: %1$s. Historical snapshots must not authorize actions.</string>
-    <string name="start_teaching">START TEACHING RECORDING</string>
-    <string name="stop_teaching">STOP TEACHING RECORDING</string>
-    <string name="recording_summary">Recorder: %1$s\nLogical actions: %2$d (pending: %3$d)\nCompleted trace: %4$s\nDiagnostic: %5$s</string>
-    <string name="recording_detail">%1$s\n%2$s</string>
-    <string name="recording_action">%1$d. %2$s\nResource: %3$s; class: %4$s\nClickable: %5$s; editable: %6$s\nBefore: true; after: %7$s; target resolved: %8$s</string>
-    <string name="snapshot_summary">Latest result: %1$s\nSnapshot: %2$s\nPackage: %3$s\nCapture epoch ms: %4$s\nVisited/normalized/pruned: %5$s\nCapture duration ms: %6$s\nIncomplete reasons: %7$s\nSignature IDs/labels: %8$s\nResource IDs/visible text/descriptions/actionable: %9$s\nMax depth: %10$s\nTrigger: %11$s\nCandidate signature fingerprint: %12$s</string>
-    <string name="teaching_event_diagnostics">Teaching event diagnostics\nRaw: %1$s\n\nContext: %2$s\n\nAction pipelines:\n%3$s\n\nACCEPTED counts new actions; DUPLICATE_OR_COALESCED counts merged/suppressed events. OMIT_* identifies the first rejecting gate. Unreached stages stay zero. Skipped/failed inspection is not SOURCE_MISSING. CONTEXT_LOSSES counts unavailable episodes until a complete target snapshot returns.</string>
+    <string name="accessibility_description">EchoFlow observes only your explicitly selected app during teaching or a run. Teaching forwards your gestures; replay performs locally validated actions and stops for payment or authentication. You can cancel automation and disable this service at any time.</string>
 </resources>
