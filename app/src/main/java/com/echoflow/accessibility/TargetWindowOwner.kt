@@ -10,9 +10,12 @@ internal class TargetWindowOwner(private val service: AccessibilityService, priv
     private var sessionId: String? = null
     private var verifiedId: Int? = null
     var imeVisible = false; private set
-    fun reset() { sessionId = null; verifiedId = null; imeVisible = false }
+    /** Last root() observed a present foreground root of another package; a missing root never sets this. */
+    var foregroundChanged = false; private set
+    fun reset() { sessionId = null; verifiedId = null; imeVisible = false; foregroundChanged = false }
     fun root(session: AccessibilitySessionState.Active): AccessibilityNodeInfo? {
         if (sessionId != session.sessionId) { reset(); sessionId = session.sessionId }
+        foregroundChanged = false
         val windows = service.windows
         try {
             imeVisible = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
@@ -34,6 +37,7 @@ internal class TargetWindowOwner(private val service: AccessibilityService, priv
             }
             // Recover only the already verified exact target window beneath a trusted window type.
             if (activeWindow?.type !in setOf(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, AccessibilityWindowInfo.TYPE_INPUT_METHOD)) {
+                foregroundChanged = root != null
                 report(if (root == null) TargetRootOutcome.NO_ROOT else TargetRootOutcome.PACKAGE_MISMATCH); return null
             }
             val target = windows.firstOrNull { it.id == verifiedId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -43,6 +47,7 @@ internal class TargetWindowOwner(private val service: AccessibilityService, priv
                 diagnostic = diagnostic.copy(recoveredVerifiedWindow = true)
                 report(TargetRootOutcome.RECOVERED_TARGET); return recovered
             }
+            foregroundChanged = true
             report(TargetRootOutcome.PACKAGE_MISMATCH)
             release(recovered); return null
         } finally {

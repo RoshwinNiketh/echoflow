@@ -33,6 +33,8 @@ data class CaptureDiagnostic(
 enum class OverlayArmReason {
     NEVER_ATTEMPTED, NOT_ACTIVE, WRONG_TEACHING_STATE, IME_VISIBLE, MAGNIFICATION_ACTIVE,
     NO_CURRENT_SESSION, NO_CURRENT_SNAPSHOT, SAFETY_BLOCK, SAFETY_HANDOFF, ALREADY_ARMED, ADD_VIEW_FAILED, ARMED,
+    PROCESSING_GUARD, INJECTION_GAP,
+    DIRECT_RETRY_ZERO_WINDOWS,
 }
 
 data class OverlayDiagnostic(
@@ -75,18 +77,24 @@ data class TargetWindowDiagnostic(
 )
 
 class ObservationDiagnostics {
+    @Volatile var directRetry = DirectRetryDiagnostic(); internal set
+    @Volatile var teachingCandidates = TeachingCandidateDiagnostic(); internal set
+    @Volatile var teachingTransport = TeachingTransportDiagnostic(); internal set
     @Volatile var capture = CaptureDiagnostic(); internal set
     @Volatile var overlay = OverlayDiagnostic(); internal set
     @Volatile var targetWindow = TargetWindowDiagnostic(); internal set
     fun describe(teachingState: TeachingState): String {
-        val c = capture; val o = overlay; val w = targetWindow
+        val c = capture; val o = overlay; val w = targetWindow; val t = teachingTransport
         val type = when (w.activeType) { 1 -> "APPLICATION"; 2 -> "INPUT_METHOD"; 3 -> "SYSTEM"; 4 -> "ACCESSIBILITY_OVERLAY"; 5 -> "SPLIT_SCREEN_DIVIDER"; null -> "unknown"; else -> w.activeType.toString() }
         return "Capture:\nstatus=${c.status ?: "NEVER_ATTEMPTED"} incomplete=${c.incompleteReasons}\n" +
             "nodes=${c.normalizedCount} pruned=${c.prunedCount} rootAvailable=${c.rootAvailable} automationUsable=${c.automationUsable}\n" +
             "target=${c.targetPackage} foreground=${c.foregroundPackage} timestamp=${c.capturedAtEpochMs}\n\n" +
             "Teaching overlay:\nstate=$teachingState stateAtArm=${o.teachingState} armReason=${o.armReason}\n" +
             "overlayPresent=${o.overlayPresent} imeVisible=${o.imeVisible} magnification=${o.magnificationScale}\n" +
-            "exceptionClass=${o.exceptionClass}\n\nTarget window:\nactiveType=$type activeId=${w.activeWindowId}\n" +
+            "exceptionClass=${o.exceptionClass}\nlastTeachingTransport=${t.lastTeachingTransport} lastTeachingTransportResult=${t.lastTeachingTransportResult}\n" +
+            "lastTeachingVerification=${t.lastTeachingVerification} effectObservedBeforeCallback=${t.effectObservedBeforeCallback}\n" +
+            "directRetry=$directRetry\n" +
+            "teachingCapabilities=$teachingCandidates\n\nTarget window:\nactiveType=$type activeId=${w.activeWindowId}\n" +
             "rootPresent=${w.rootPresent} packageMatches=${w.packageMatches} verifiedWindowPresent=${w.verifiedWindowPresent}\n" +
             "recovered=${w.recoveredVerifiedWindow} outcome=${w.outcome ?: "NEVER_ATTEMPTED"}"
     }

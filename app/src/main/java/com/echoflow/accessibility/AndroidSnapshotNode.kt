@@ -39,8 +39,9 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             return value.subSequence(0, minOf(value.length, limits.maxTextLength)).toString()
         }
         val inputType = node.inputType
+        val dataSensitive = if (Build.VERSION.SDK_INT >= 34) node.isAccessibilityDataSensitive else null
         val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, inputType) ||
-            (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
+            dataSensitive == true
         val bounds = Rect().also(node::getBoundsInScreen)
         val actions = node.actionList
         return NodeRead(UiNodeDescriptor(
@@ -56,6 +57,7 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             selected = node.isSelected, checked = node.isChecked,
             supportedActions = actions.take(limits.maxActionsPerNode).map { it.id },
             focused = node.isFocused,
+            accessibilityDataSensitive = dataSensitive,
         ), clipped, actions.size > limits.maxActionsPerNode, metadataClipped)
     }
 

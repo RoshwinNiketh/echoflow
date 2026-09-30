@@ -50,7 +50,8 @@ class PreDeviceReviewTest {
         val a=node("a"); val b=node("b",path=listOf(1))
         val before=snapshot("before",listOf(a,b)); t.snapshot(before)
         assertTrue(t.gesture(PhysicalGesture(listOf(TouchPoint(100f,60f,0),TouchPoint(100f,60f,100)),GestureKind.TAP),before))
-        t.snapshot(snapshot("after",listOf(node("done"))))
+        time++
+        t.snapshot(snapshot("after",listOf(node("done"),node("new_context"),node("new_toolbar"))))
         val review=t.prepareReview(); assertEquals(TeachingState.REVIEWING,t.state); assertNull(t.token)
         assertEquals(2,review.single().labels.size)
         t.confirmTarget(review.single().stepIndex,1)

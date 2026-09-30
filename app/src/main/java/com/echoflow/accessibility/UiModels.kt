@@ -31,6 +31,8 @@ data class UiNodeDescriptor(
     // Android accessibility action IDs; null means not observed, empty means none.
     val supportedActions: List<Int>? = null,
     val focused: Boolean = false,
+    // Canonical capture metadata only; never part of a durable descriptor codec.
+    @kotlinx.serialization.Transient val accessibilityDataSensitive: Boolean? = null,
 )
 
 /** Stable anchors are candidates until tested; no hashing algorithm is implemented. */

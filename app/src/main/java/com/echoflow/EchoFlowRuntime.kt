@@ -49,7 +49,7 @@ class EchoFlowRuntime private constructor(context: Context) {
         override fun relay(token: String, gesture: PhysicalGesture, completed: (Boolean) -> Unit) {
             teachingPort?.relay(token, gesture, completed) ?: completed(false)
         }
-    }, SystemClock::elapsedRealtime, System::currentTimeMillis)
+    }, SystemClock::elapsedRealtime, System::currentTimeMillis, diagnostics)
     companion object {
         private var instance: EchoFlowRuntime? = null
         @Synchronized fun get(context: Context) = instance ?: EchoFlowRuntime(context.applicationContext).also { instance = it }

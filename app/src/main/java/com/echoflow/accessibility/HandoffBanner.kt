@@ -11,13 +11,14 @@ import com.echoflow.reporting.HandoffSignal
 import com.echoflow.reporting.HandoffSignalPort
 
 /** Independent passive service overlay; never receives input or authorizes dispatch. */
-internal class HandoffBanner(service: AccessibilityService, private val handler: Handler) : HandoffSignalPort {
+internal class HandoffBanner(service: AccessibilityService, private val handler: Handler,
+    private val suppressed: () -> Boolean = { false }) : HandoffSignalPort {
     private val manager = service.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
     private val context = service
     private var view: TextView? = null
     private val dismiss = Runnable { remove() }
     override fun showHandoff() {
-        remove()
+        if (!remove() || suppressed()) return
         val density = context.resources.displayMetrics.density
         val banner = TextView(context).apply {
             text = HandoffSignal.MESSAGE
@@ -41,9 +42,12 @@ internal class HandoffBanner(service: AccessibilityService, private val handler:
             handler.postDelayed(dismiss, 8_000)
         } catch (_: RuntimeException) { /* Overlay delivery is best effort; no action follows. */ }
     }
-    fun remove() {
+    fun remove(): Boolean {
         handler.removeCallbacks(dismiss)
-        view?.let { try { manager.removeViewImmediate(it) } catch (_: RuntimeException) { } }
-        view = null
+        val current = view ?: return true
+        return try {
+            manager.removeViewImmediate(current)
+            (current.parent == null).also { if (it) view = null }
+        } catch (_: RuntimeException) { false }
     }
 }

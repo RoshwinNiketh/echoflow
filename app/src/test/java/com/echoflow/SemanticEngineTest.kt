@@ -126,11 +126,25 @@ class SemanticEngineTest {
     @Test fun overlayRemovalFailurePreventsRelay() { val port = Relay().apply { allowRemoval = false }; val t = teacher(port); assertFalse(t.gesture(gesture(),snapshot())); assertEquals(0,port.relays) }
     @Test fun ambiguousTouchStillRelayedButDraftRejected() {
         val p = Relay(); val t = teacher(p); t.gesture(gesture(),snapshot(nodes = listOf(node(),node("n1")))); p.callback!!(true)
-        t.snapshot(snapshot("after",listOf(node(text = "Changed")))); assertEquals(1,p.relays); assertEquals(1,t.count)
+        time++
+        t.snapshot(snapshot("after",listOf(node("a",resource="example.target:id/new1"),node("b",resource="example.target:id/new2"),
+            node("c",resource="example.target:id/new3")))); assertEquals(1,p.relays); assertEquals(1,t.count)
         assertThrows(IllegalArgumentException::class.java) { t.review("command",TerminalKind.USER_HANDOFF) }
     }
     @Test fun teachingInjectionCompletionDoesNotRecordSuccess() { val p = Relay(); val t = teacher(p); t.gesture(gesture(),snapshot()); p.callback!!(true); t.snapshot(snapshot("after")); assertEquals(0,t.count) }
-    @Test fun interruptedTeachingCannotSavePartialTrace() { val p = Relay(); val t = teacher(p); t.gesture(gesture(),snapshot()); t.snapshot(null); p.callback!!(true); t.snapshot(snapshot("return")); assertThrows(IllegalArgumentException::class.java) { t.review("command",TerminalKind.USER_HANDOFF) } }
+    @Test fun interruptedTeachingCannotSavePartialTrace() {
+        // Genuine interruptions of an in-flight relay: affirmative foreground change, session change, unresolved deadline.
+        for (interrupt in listOf<(TeachingCoordinator) -> Unit>({ it.snapshot(null, foregroundChanged = true) },
+            { it.snapshot(snapshot("other", sid = "other-session")) }, { time += 3_000; it.snapshot(null) })) {
+            val p = Relay(); val t = teacher(p); t.gesture(gesture(),snapshot()); interrupt(t); p.callback!!(true); t.snapshot(snapshot("return"))
+            val error = assertThrows(IllegalArgumentException::class.java) { t.review("command",TerminalKind.USER_HANDOFF) }
+            assertEquals("Unverified interaction was interrupted; re-teach the flow", error.message)
+        }
+    }
+    @Test fun transientSnapshotGapAloneIsNotAnInterruption() {
+        val p = Relay(); val t = teacher(p); t.gesture(gesture(),snapshot()); t.snapshot(null); t.snapshot(snapshot("partial", incomplete = true))
+        p.callback!!(true); t.snapshot(null); t.prepareReview(); assertEquals(1, t.effectReviews().size)
+    }
     @Test fun staleTeachingCallbackAfterStopIgnored() { val p = Relay(); val t = teacher(p); t.gesture(gesture(),snapshot()); t.stop(); p.callback!!(true); assertEquals(TeachingState.STOPPED,t.state); assertEquals(0,t.count) }
     @Test fun compilerPersistsNoNodeIdOrCoordinates() {
         val a = DemonstratedAction(ActionType.CLICK,listOf(node()),node(),pattern(),pattern("after"),verified = true)

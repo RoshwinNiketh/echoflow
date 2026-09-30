@@ -178,6 +178,23 @@ class MainActivity : Activity() {
     private fun reviewTargets(kind: TerminalKind) {
         val unresolved = runtime.teaching.prepareReview()
         AccessibilityObservation.sessions.stop()
+        val effect = runtime.teaching.effectReviews().firstOrNull()
+        if (effect != null) {
+            AlertDialog.Builder(this).setTitle("Confirm effect of step ${effect.stepIndex + 1}")
+                .setMessage("EchoFlow could not automatically verify this effect.\nDid this demonstrated action do what you intended?")
+                .setPositiveButton("YES — CONFIRM STEP") { _, _ ->
+                    try { runtime.teaching.confirmEffect(effect.stepIndex); reviewTargets(kind) }
+                    catch (_: Exception) { transcript.text = "Step cannot be represented safely; cancel review and re-teach." }
+                }
+                .setNegativeButton("DISCARD STEP") { _, _ ->
+                    runtime.teaching.discardEffect(effect.stepIndex)
+                    if (runtime.teaching.count == 0) { runtime.teaching.stop(); draft = null; transcript.text = "No steps retained. Re-teach this flow." }
+                    else reviewTargets(kind)
+                }
+                .setNeutralButton("CANCEL REVIEW / RE-TEACH") { _, _ -> runtime.teaching.stop(); draft = null; transcript.text = "Review cancelled. Re-teach this flow." }
+                .setCancelable(false).show()
+            return
+        }
         val next = unresolved.firstOrNull()
         if (next == null) { draft = runtime.teaching.review(teachingCommand, kind); review(); return }
         AlertDialog.Builder(this).setTitle("Confirm demonstrated step ${next.stepIndex + 1}")

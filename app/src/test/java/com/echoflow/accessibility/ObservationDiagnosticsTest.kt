@@ -93,10 +93,12 @@ class ObservationDiagnosticsTest {
         state.capture = d
         state.capture = CaptureDiagnostic.from(CaptureResult(CaptureStatus.ROOT_UNAVAILABLE), pkg, 1000, false)
         assertEquals(0, state.capture.normalizedCount)
-        assertEquals(3, ObservationDiagnostics::class.java.declaredFields.count { !it.isSynthetic })
+        assertEquals(6, ObservationDiagnostics::class.java.declaredFields.count { !it.isSynthetic })
         assertThrows(SerializationException::class.java) { serializer<CaptureDiagnostic>() }
         assertThrows(SerializationException::class.java) { serializer<OverlayDiagnostic>() }
         assertThrows(SerializationException::class.java) { serializer<TargetWindowDiagnostic>() }
+        assertThrows(SerializationException::class.java) { serializer<TeachingTransportDiagnostic>() }
+        assertThrows(SerializationException::class.java) { serializer<DirectRetryDiagnostic>() }
         assertThrows(SerializationException::class.java) { serializer<ObservationDiagnostics>() }
         val stored = StorageCodec.encode(StoreEnvelope(flows = emptyList(), recentRuns = emptyList()))
         assertFalse(stored.contains("diagnostic", ignoreCase = true)); assertFalse(stored.contains("capture"))
