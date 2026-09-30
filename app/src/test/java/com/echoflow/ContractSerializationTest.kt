@@ -117,11 +117,14 @@ class ContractSerializationTest {
     @Test fun matcherUsesCompactSummary() {
         val request = MatchIntentRequest("Find an item", listOf(FlowSummary(
             "search", "Search", "Search for an item", listOf("Find an item"),
-            listOf(SlotSummary("query", "Search term", SlotType.TEXT, true, false)), "example.shop")))
+            listOf(SlotSummary("query", "Search term", SlotType.TEXT, true, false,
+                semanticRole = "query", demonstratedValue = "Sample item")), "example.shop")))
         val encoded = json.encodeToString(request)
         assertEquals(request, json.decodeFromString<MatchIntentRequest>(encoded))
         assertFalse(encoded.contains("selectors"))
-        assertFalse(encoded.contains("demonstratedValue"))
+        assertTrue(encoded.contains("Sample item"))
+        assertTrue(encoded.contains("semanticRole"))
+        assertTrue(encoded.contains("synthesis"))
         assertThrows(SerializationException::class.java) {
             json.decodeFromString<MatchIntentRequest>("""{"utterance":"Find","availableFlows":[${json.encodeToString(flow())}]}""")
         }

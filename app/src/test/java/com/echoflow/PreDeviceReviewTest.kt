@@ -8,6 +8,7 @@ import com.echoflow.recording.*
 import com.echoflow.replay.*
 import com.echoflow.reporting.*
 import com.echoflow.storage.*
+import com.echoflow.safety.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -125,18 +126,125 @@ class PreDeviceReviewTest {
     @Test fun heterogeneousCardTemplatesDoNotLearnOrdinal() {
         val nodes=collection()+node("extra",path=listOf(1,0),parent="second")
         val f=compile(listOf(action(nodes[1],"results","done",context=nodes)))
-        assertTrue(f.steps.single().selectors.none { it.ordinal!=null }); assertTrue(f.steps.single().requiresUserConfirmation)
+        assertTrue(f.steps.single().selectors.none { it.ordinal!=null }); assertFalse(f.steps.single().requiresUserConfirmation)
     }
-    @Test fun ambiguousNestedCollectionRequiresConfirmation() {
+    @Test fun namedNestedCollectionDoesNotRequireConfirmation() {
         val root=collection().first(); val card=node("card",path=listOf(0),parent="results").copy(clickable=false,className="Card")
         val target=node("title","Result",listOf(0,0),"card")
         val f=compile(listOf(action(target,"results","done",context=listOf(root,card,target))))
-        assertTrue(f.steps.single().requiresUserConfirmation); assertTrue(f.steps.single().selectors.none { it.ordinal!=null })
+        assertFalse(f.steps.single().requiresUserConfirmation); assertTrue(f.steps.single().selectors.none { it.ordinal!=null })
     }
     @Test fun collectionContextBudgetCannotSilentlyRemoveReviewRequirement() {
-        val target=node("title","Result")
+        val target=node("title",null)
         val f=compile(listOf(action(target,"results","done").copy(collectionObserved=true)))
         assertTrue(f.steps.single().requiresUserConfirmation); assertTrue(f.steps.single().selectors.none { it.ordinal!=null })
+    }
+    @Test fun ambiguousResourceFallsThroughToUniqueText() {
+        val nodes=collection()
+        val result=SelectorResolver.resolve(TeachingCompiler.selectors(nodes.last(),pkg),snapshot("items",nodes),emptyMap()) as Selection.Unique
+        assertEquals(SelectorRung.TEXT,result.rung); assertEquals(nodes.last(),result.node)
+    }
+    @Test fun ambiguousContainerFallsThroughToUniqueAnchor() {
+        val a=node("control","Choose",listOf(0),"row1")
+        val b=a.copy(nodeId="second",childIndexPath=listOf(1),parentNodeId="row2")
+        val label=node("label","Chosen context",listOf(1,0),"row2").copy(clickable=false)
+        val target=NodeCriteria(text=SelectorValue.Literal("Choose"))
+        val early=Selector(SelectorRung.RESOURCE_ID,pkg,target,container=NodeCriteria(text=SelectorValue.Literal("Choose")))
+        val later=Selector(SelectorRung.ANCHORED,pkg,target,anchor=SelectorAnchor(NodeCriteria(text=SelectorValue.Literal("Chosen context")),AnchorRelation.SAME_ROW))
+        assertEquals(b,(SelectorResolver.resolve(listOf(early,later),snapshot("items",listOf(a,b,label)),emptyMap()) as Selection.Unique).node)
+    }
+    @Test fun ambiguousAnchorFallsThroughAndAllAmbiguityIsRetained() {
+        val a=node("control","Choose"); val b=a.copy(nodeId="second",childIndexPath=listOf(1))
+        val label=node("label","Context").copy(clickable=false)
+        val early=Selector(SelectorRung.RESOURCE_ID,pkg,NodeCriteria(text=SelectorValue.Literal("Choose")),
+            anchor=SelectorAnchor(NodeCriteria(text=SelectorValue.Literal("Context")),AnchorRelation.SAME_ROW))
+        val unique=Selector(SelectorRung.TEXT,pkg,NodeCriteria(text=SelectorValue.Literal("Context"),resourceId=SelectorValue.Literal("$pkg:id/label")))
+        val nodes=listOf(a,b,label,label.copy(nodeId="otherLabel",viewIdResourceName="$pkg:id/other"))
+        assertEquals(label,(SelectorResolver.resolve(listOf(early,unique),snapshot("items",nodes),emptyMap()) as Selection.Unique).node)
+        assertEquals(Selection.Ambiguous,SelectorResolver.resolve(listOf(early,unique.copy(target=NodeCriteria(text=SelectorValue.Literal("Choose")))),snapshot("items",nodes),emptyMap()))
+        assertEquals(Selection.Ambiguous,SelectorResolver.resolve(listOf(early,unique.copy(target=NodeCriteria(text=SelectorValue.Literal("Absent")))),snapshot("items",nodes),emptyMap()))
+    }
+    @Test fun secondNamedCollectionItemReplaysUnattended() {
+        val nodes=collection(); val f=compile(listOf(action(nodes.last(),"results","done",context=nodes)))
+        assertFalse(f.steps.single().requiresUserConfirmation)
+        val p=Port(); val out=mutableListOf<RunLog>(); val r=ReplayCoordinator(p,{time},{time},out::add)
+        r.start(f,session,emptyMap()); r.tick(snapshot("items",nodes))
+        assertEquals(nodes.last(),p.requests.single().node)
+        r.tick(snapshot("done",listOf(node("done")))); r.tick(snapshot("boundary",listOf(node("boundary"))))
+        assertEquals(TerminalState.COMPLETED_TO_BOUNDARY,out.single().terminalState)
+    }
+    @Test fun anonymousRepeatedControlCannotReplaySilently() {
+        val nodes=collection().map { if(it.clickable) it.copy(text=null) else it }
+        val f=compile(listOf(action(nodes.last(),"results","done",context=nodes)))
+        assertTrue(f.steps.single().requiresUserConfirmation)
+        val p=Port(); val out=mutableListOf<RunLog>(); val r=ReplayCoordinator(p,{time},{time},out::add)
+        r.start(f,session,emptyMap()); r.tick(snapshot("items",nodes))
+        assertTrue(p.requests.isEmpty()); assertEquals(TerminalState.ASKED_USER,out.single().terminalState)
+    }
+    @Test fun currentDuplicateNamesStillAskUser() {
+        val nodes=collection(); val f=compile(listOf(action(nodes.last(),"results","done",context=nodes)))
+        val p=Port(); val out=mutableListOf<RunLog>(); val r=ReplayCoordinator(p,{time},{time},out::add)
+        r.start(f,session,emptyMap()); r.tick(snapshot("items",nodes.map { if(it.clickable) it.copy(text=nodes.last().text) else it }))
+        assertTrue(p.requests.isEmpty()); assertEquals(TerminalState.ASKED_USER,out.single().terminalState)
+    }
+    @Test fun slotTextContainmentIsUniqueAndLiteralsStayExact() {
+        val s=Selector(SelectorRung.TEXT,pkg,NodeCriteria(text=SelectorValue.SlotReference("item")))
+        val slots=mapOf("item" to "  Farmhouse, PIZZA ")
+        val n=node("item","Farmhouse")
+        assertEquals(n,(SelectorResolver.resolve(listOf(s),snapshot("items",listOf(n)),slots) as Selection.Unique).node)
+        assertEquals(Selection.Ambiguous,SelectorResolver.resolve(listOf(s),snapshot("items",listOf(n,n.copy(nodeId="other",text="Farmhouse pizza"))),slots))
+        assertEquals(Selection.Unresolved,SelectorResolver.resolve(listOf(s.copy(target=NodeCriteria(text=SelectorValue.Literal("Farmhouse pizza")))),snapshot("items",listOf(n)),slots))
+        assertFalse(SelectorResolver.matches(n,NodeCriteria(resourceId=SelectorValue.SlotReference("item")),slots))
+        assertFalse(SelectorResolver.matches(n.copy(text="Farm"),s.target,slots))
+        assertFalse(SelectorResolver.matches(n.copy(text="pizza"),s.target,slots))
+    }
+    @Test fun slotBoundAnchorAndDescriptionUseSemanticText() {
+        val target=node("choose","Choose",parent="row")
+        val label=node("label","Farmhouse",parent="row").copy(clickable=false)
+        val s=Selector(SelectorRung.ANCHORED,pkg,NodeCriteria(text=SelectorValue.Literal("Choose")),
+            anchor=SelectorAnchor(NodeCriteria(text=SelectorValue.SlotReference("item")),AnchorRelation.SAME_ROW))
+        val slots=mapOf("item" to "Farmhouse pizza")
+        assertEquals(target,(SelectorResolver.resolve(listOf(s),snapshot("items",listOf(target,label)),slots) as Selection.Unique).node)
+        assertTrue(SelectorResolver.matches(target.copy(contentDescription="Farmhouse"),NodeCriteria(contentDescription=SelectorValue.SlotReference("item")),slots))
+    }
+    @Test fun intentProjectionPreservesTwoSafeSlotIdentitiesOnly() {
+        val f=inputFlow().copy(slots=listOf(
+            Slot("input0","Context",SlotType.TEXT,demonstratedValue="Market Alpha",semanticRole="context"),
+            Slot("input3","Item",SlotType.TEXT,demonstratedValue="Item Beta",semanticRole="query"),
+            Slot("secret","Secret",SlotType.TEXT,sensitive=true,demonstratedValue="hidden sensitive value"),
+            Slot("unsafe","Value",SlotType.TEXT,demonstratedValue="123456"),
+            Slot("auth","Value",SlotType.TEXT,demonstratedValue="authentication token")))
+        val request=PrivacyProjection.intent("Find Item Gamma at Market Alpha",listOf(f))
+        val slots=request.availableFlows.single().slots
+        assertEquals("Market Alpha",slots.first { it.id=="input0" }.demonstratedValue)
+        assertEquals("context",slots.first { it.id=="input0" }.semanticRole)
+        assertEquals("Item Beta",slots.first { it.id=="input3" }.demonstratedValue)
+        assertEquals("query",slots.first { it.id=="input3" }.semanticRole)
+        assertEquals(SlotSynthesis.NONE,slots.first().synthesis)
+        assertFalse(slots.any { it.id=="secret" }); assertNull(slots.first { it.id=="unsafe" }.demonstratedValue)
+        assertNull(slots.first { it.id=="auth" }.demonstratedValue)
+        assertTrue(GeminiAiProvider.validate(GeminiIntentProposal(IntentKind.MATCH,f.id,listOf(ProposedSlot("invented","Value")),emptyList(),emptyList(),""),request) is IntentDecision.Unknown)
+    }
+    @Test fun checkoutAloneAllowsButCredentialsAndLearnedBoundaryHandoff() {
+        fun gate(text: String, terminal: TerminalCondition?=null)=SafetyGate.evaluate(snapshot("screen",listOf(node("boundary",text))),session.sessionId,pkg,time,terminal)
+        assertEquals(SafetyDecision.ALLOW,gate("Checkout"))
+        for(text in listOf("Pay now","password","OTP","authentication","card number","CVV","place order"))
+            assertEquals(SafetyDecision.HANDOFF,gate(text))
+        assertEquals(SafetyDecision.HANDOFF,gate("Checkout",TerminalCondition(TerminalKind.USER_HANDOFF,pattern("boundary"))))
+    }
+    @Test fun runtimeSignalsBoundaryBeforeSessionEndOnly() {
+        val events=mutableListOf<String>()
+        val log=RunLog(id="run",flowId=null,startedAtEpochMs=time,endedAtEpochMs=time,
+            terminalState=TerminalState.COMPLETED_TO_BOUNDARY,steps=emptyList(),reason=StopReason.CREDENTIAL_BOUNDARY)
+        HandoffSignal.notify(log,HandoffSignalPort { events.add("signal") }); events.add("session end")
+        assertEquals(listOf("signal","session end"),events)
+        events.clear()
+        for(state in listOf(TerminalState.COMPLETED,TerminalState.FAILED,TerminalState.CANCELLED,TerminalState.STUCK,TerminalState.ASKED_USER))
+            HandoffSignal.notify(log.copy(terminalState=state,reason=null),HandoffSignalPort { events.add("signal") })
+        assertTrue(events.isEmpty())
+        HandoffSignal.notify(log.copy(terminalState=TerminalState.ASKED_USER),HandoffSignalPort { events.add("signal") })
+        assertEquals(listOf("signal"),events)
+        HandoffSignal.notify(log,null)
     }
     private fun quantityNodes(value: String="1") = listOf(
         node("region",path=emptyList(),parent=null).copy(clickable=false),

@@ -9,7 +9,7 @@ enum class SafetyDecision { ALLOW, HANDOFF, BLOCK }
 
 /** Local mandatory gate. Missing, incomplete, stale or sensitive evidence never authorizes dispatch. */
 object SafetyGate {
-    private val critical = Regex("\\b(password|passcode|otp|verification code|one.time code|sign in|log in|login|authenticate|authentication|payment|pay|place order|card number|cvv|checkout)\\b", RegexOption.IGNORE_CASE)
+    private val critical = Regex("\\b(password|passcode|otp|verification code|one.time code|sign in|log in|login|authenticate|authentication|payment|pay|place order|card number|cvv)\\b", RegexOption.IGNORE_CASE)
     fun evaluate(snapshot: AccessibilitySnapshot?, sessionId: String, packageName: String,
         nowEpochMs: Long, terminal: TerminalCondition? = null): SafetyDecision {
         if (snapshot == null || snapshot.incomplete || snapshot.nodes.isEmpty() ||

@@ -296,13 +296,27 @@ object TeachingCompiler {
             val id = "step$i"
             val slot = if (a.action == ActionType.SET_TEXT) Slot("input$i", "Demonstrated input", SlotType.TEXT,
                 demonstratedValue = a.input ?: error("Missing input"), boundStepIds = listOf(id), boundGoalIds = listOf("goal$i"), semanticRole = "query").also(slots::add) else null
+            val compiledSelectors = scopedSelectors(a, pkg)
+            val strongIdentity = compiledSelectors.any { s ->
+                fun named(c: NodeCriteria) = listOfNotNull(c.text, c.contentDescription).any {
+                    it is SelectorValue.SlotReference || (it is SelectorValue.Literal && it.value.isNotBlank())
+                }
+                val namedIdentity = named(s.target) || s.anchor?.let { named(it.criteria) } == true
+                // Reviewed names survive bounded context loss; repeated names still need runtime disambiguation.
+                val peers = a.context.filter { com.echoflow.replay.SelectorResolver.matches(it, s.target, emptyMap()) }
+                s.rung == SelectorRung.ORDINAL || (namedIdentity && (peers.isEmpty() || peers.singleOrNull() == node ||
+                    s.anchor?.let { anchor ->
+                        val label = a.context.filter { com.echoflow.replay.SelectorResolver.matches(it, anchor.criteria, emptyMap()) }.singleOrNull()
+                        label?.parentNodeId != null && peers.filter { it.parentNodeId == label.parentNodeId }.singleOrNull() == node
+                    } == true))
+            }
             Step(id, a.action, if (slot == null) StepRole.NAVIGATION else StepRole.INPUT,
-                if (slot == null) StepBinding.FIXED else StepBinding.SLOT_BOUND, scopedSelectors(a, pkg),
+                if (slot == null) StepBinding.FIXED else StepBinding.SLOT_BOUND, compiledSelectors,
                 input = slot?.let { StepInput.SlotReference(it.id) }, expectedBefore = a.before, expectedAfter = a.after,
                 requiresUserConfirmation = a.action == ActionType.CLICK && (a.collectionObserved || a.context.any { parent -> parent.scrollable &&
                     parent.className?.substringAfterLast('.') in setOf("RecyclerView", "ListView", "GridView") &&
                     node.childIndexPath.size > parent.childIndexPath.size &&
-                    node.childIndexPath.take(parent.childIndexPath.size) == parent.childIndexPath }) && firstResult(a, pkg) == null)
+                    node.childIndexPath.take(parent.childIndexPath.size) == parent.childIndexPath }) && !strongIdentity)
         }
         // Bind only exact, unique ordinary demonstrated values, never resource IDs or substrings.
         fun variable(v: SelectorValue?, i: Int): SelectorValue? {

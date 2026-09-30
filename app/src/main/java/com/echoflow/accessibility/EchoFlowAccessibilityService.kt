@@ -16,6 +16,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     private val runtime by lazy { EchoFlowRuntime.get(this) }
     private val owner by lazy { TargetWindowOwner(this) }
     private val overlay by lazy { TeachingOverlay(this, handler, runtime.teaching, sessions, ::capture, owner) }
+    private val handoff by lazy { HandoffBanner(this, handler) }
     private val executor by lazy { ServiceActionExecutor(this, sessions, owner, ::capture) { token ->
         (runtime.replay.active && runtime.replay.token == token) || (runtime.semantic.active && runtime.semantic.token == token)
     } }
@@ -33,11 +34,13 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         connected = true
         runtime.actionPort = executor; runtime.teachingPort = overlay; runtime.wake = ::wake
+        runtime.handoffPort = handoff
         sessions.addSessionListener(changed)
     }
     private val changed: () -> Unit = {
         handler.post {
             owner.reset(); overlay.removeOverlay()
+            if (sessions.state() is AccessibilitySessionState.Active) handoff.remove()
             if (runtime.teaching.session != null && runtime.teaching.active && !sessions.isCurrent(runtime.teaching.session!!)) runtime.teaching.stop()
             if (sessions.state() is AccessibilitySessionState.Idle) { runtime.replay.cancel(); runtime.semantic.cancel() }
         }
@@ -85,6 +88,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     }
     private fun disconnect() {
         connected = false; generation++; runtime.replay.cancel(); runtime.semantic.cancel(); runtime.teaching.stop(); overlay.removeOverlay()
+        handoff.remove(); runtime.handoffPort = null
         runtime.actionPort = null; runtime.teachingPort = null; runtime.wake = null
         sessions.removeSessionListener(changed); sessions.stop(); owner.reset(); coalescer.close(); handler.removeCallbacksAndMessages(null)
     }

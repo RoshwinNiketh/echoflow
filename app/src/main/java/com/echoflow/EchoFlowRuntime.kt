@@ -6,6 +6,8 @@ import com.echoflow.replay.*
 import com.echoflow.recording.*
 import com.echoflow.storage.FlowRepository
 import com.echoflow.accessibility.AccessibilityObservation
+import com.echoflow.reporting.HandoffSignal
+import com.echoflow.reporting.HandoffSignalPort
 import java.io.File
 
 /** Shared domain state. A new process restores flows/reports, never observation or automation. */
@@ -13,6 +15,7 @@ class EchoFlowRuntime private constructor(context: Context) {
     val repository = FlowRepository(File(context.filesDir, "flows-v3.json"))
     var actionPort: PlatformActionPort? = null
     var teachingPort: TeachingRelayPort? = null
+    var handoffPort: HandoffSignalPort? = null
     var wake: (() -> Unit)? = null
     var persistenceError: String? = null; private set
     val replay = ReplayCoordinator(object : PlatformActionPort {
@@ -23,6 +26,7 @@ class EchoFlowRuntime private constructor(context: Context) {
             actionPort?.dispatchChecked(request, complete) ?: complete(ActionDispatchResult.Rejected)
         }
     }, SystemClock::elapsedRealtime, System::currentTimeMillis) { log ->
+        HandoffSignal.notify(log, handoffPort)
         try { repository.record(log) } catch (_: Exception) { persistenceError = "Run report could not be stored" }
         finally { AccessibilityObservation.sessions.stop() }
     }
@@ -34,6 +38,7 @@ class EchoFlowRuntime private constructor(context: Context) {
             actionPort?.dispatchChecked(request, complete) ?: complete(ActionDispatchResult.Rejected)
         }
     }, SystemClock::elapsedRealtime, System::currentTimeMillis) { log ->
+        HandoffSignal.notify(log, handoffPort)
         try { repository.record(log) } catch (_: Exception) { persistenceError = "Run report could not be stored" }
         finally { AccessibilityObservation.sessions.stop() }
     }

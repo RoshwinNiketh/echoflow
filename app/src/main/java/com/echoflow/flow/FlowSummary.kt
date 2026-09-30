@@ -2,7 +2,7 @@ package com.echoflow.flow
 
 import kotlinx.serialization.Serializable
 
-/** Semantic matching metadata only; omit UI selectors, traces and demonstrated values. */
+/** Minimized semantic metadata; safe reviewed values are supplied only by PrivacyProjection. */
 @Serializable
 data class FlowSummary(
     val id: String,
@@ -20,4 +20,7 @@ data class SlotSummary(
     val type: SlotType,
     val required: Boolean,
     val sensitive: Boolean,
+    val semanticRole: String = "value",
+    val synthesis: SlotSynthesis = SlotSynthesis.NONE,
+    val demonstratedValue: String? = null,
 )
