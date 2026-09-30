@@ -63,9 +63,33 @@ object SkillLibrary {
     }
 }
 
+/** Async proposal source for DESTINATION_OPENED goals; the runtime backs it with AiProvider. Never an executor. */
+fun interface SemanticGoalGrounder {
+    fun ground(request: com.echoflow.ai.ResolveSemanticGoalRequest, result: (com.echoflow.ai.SemanticGoalResolution) -> Unit)
+}
+
+/** Demo-safe, memory-only summary: no labels beyond the learned exemplar, no bounds, IDs or tree content. */
+data class SemanticTransferDiagnostic(val ai: String = "NOT_USED", val learnedGoal: String = "", val transfer: String = "",
+    val grounding: String = "", val execution: String = "") {
+    fun describe() = if (transfer.isEmpty()) "" else
+        "AI: $ai\nLearned goal: $learnedGoal\nTransfer: $transfer\nGrounding: $grounding\nExecution: $execution"
+}
+
 /** Limited goal runtime. At most 20 actions and 30 seconds; unmet prerequisites always ask. */
 class SemanticCoordinator(private val port: PlatformActionPort, private val now: () -> Long,
-    private val epoch: () -> Long, private val finished: (RunLog) -> Unit) {
+    private val epoch: () -> Long, private val grounder: SemanticGoalGrounder?, private val finished: (RunLog) -> Unit) {
+    constructor(port: PlatformActionPort, now: () -> Long, epoch: () -> Long, finished: (RunLog) -> Unit) :
+        this(port, now, epoch, null, finished)
+    var transfer = SemanticTransferDiagnostic(); private set
+    private var command: String? = null
+    private var settleFrom: Long? = null
+    private var groundingRequest: Pair<String, com.echoflow.ai.GroundingCandidateSet>? = null
+    private var groundingRequests = 0
+    private data class Chosen(val node: UiNodeDescriptor, val candidateId: Int, val role: String)
+    private var chosen: Chosen? = null
+    private data class DestinationWait(val goal: GoalNode, val before: AccessibilitySnapshot, val node: UiNodeDescriptor,
+        val role: String, val at: Long)
+    private var destinationWait: DestinationWait? = null
     var token: String? = null; private set
     val active get() = token != null
     var message = ""; private set
@@ -81,14 +105,21 @@ class SemanticCoordinator(private val port: PlatformActionPort, private val now:
     private var currentGoal: String? = null
     private var skill: GenericSkill? = null
     private var actionEpoch = 0L
-    fun start(flow: Flow, session: AccessibilitySessionState.Active, slots: Map<String, String>) {
+    fun start(flow: Flow, session: AccessibilitySessionState.Active, slots: Map<String, String>, command: String? = null) {
         check(!active); FlowValidator.requireValid(flow)
         // Same-app undemonstrated parameters may use this mode too. It still never consumes ConcreteStep selectors.
         require(slots.all { (id, value) -> flow.slots.find { it.id == id }?.let { ReplayCoordinator.validSlot(it, value) } == true })
         this.flow = flow; this.session = session; values = slots.toMap(); token = UUID.randomUUID().toString()
         start = now(); startEpoch = epoch(); completed.clear(); logs.clear(); actions = 0; waiting = null; currentGoal = null
+        this.command = command; settleFrom = null; groundingRequest = null; groundingRequests = 0; chosen = null; destinationWait = null
+        val destination = flow.taskTemplate.goals.firstOrNull { it.predicate.kind == GoalKind.DESTINATION_OPENED }
+        transfer = if (destination == null) SemanticTransferDiagnostic() else SemanticTransferDiagnostic(
+            ai = if (grounder == null) "UNAVAILABLE" else "PENDING",
+            learnedGoal = "DESTINATION_OPENED (demonstrated: ${exemplar(destination) ?: "?"})",
+            transfer = "${flow.sourcePackage} -> ${session.targetPackage}", grounding = "WAITING_FOR_SCREEN", execution = "NOT_STARTED")
         message = "Semantic transfer to ${session.targetPackage}"
     }
+    private fun exemplar(goal: GoalNode) = (goal.predicate.value as? SelectorValue.Literal)?.value
     fun tick(snapshot: AccessibilitySnapshot?) {
         if (!active) return
         if (now() - start >= 30_000) { end(TerminalState.STUCK, StopReason.TIMEOUT, "Semantic budget exhausted"); return }
@@ -112,6 +143,12 @@ class SemanticCoordinator(private val port: PlatformActionPort, private val now:
         val next = goals.firstOrNull { it.id !in completed && it.dependencies.all(completed::contains) }
         if (next == null) { end(TerminalState.COMPLETED, null, "All semantic predicates verified"); return }
         currentGoal = next.id
+        if (next.predicate.kind == GoalKind.DESTINATION_OPENED) { destination(next, snapshot); return }
+        // A completion terminal whose whole learned task is verified destination goals is itself verified.
+        if (next.id == flow!!.taskTemplate.terminalGoalId && next.predicate.kind == GoalKind.TASK_COMPLETE &&
+            next.dependencies.isNotEmpty() && next.dependencies.all { id -> goals.find { it.id == id }?.predicate?.kind == GoalKind.DESTINATION_OPENED }) {
+            end(TerminalState.COMPLETED, null, "Semantic transfer verified"); return
+        }
         when (val grounded = SkillLibrary.ground(next, snapshot, values)) {
             SkillGrounding.Satisfied -> completed.add(next.id)
             is SkillGrounding.Ask -> end(TerminalState.ASKED_USER, StopReason.USER_CLARIFICATION, grounded.question)
@@ -132,6 +169,109 @@ class SemanticCoordinator(private val port: PlatformActionPort, private val now:
             }
         }
     }
+    /**
+     * One AI proposal per run: settle on a usable screen, ask for a supplied candidate ID, then act only on a
+     * fresh, uniquely reacquired, SafetyGate-approved (tick) descriptor. Unknown or pending state only waits.
+     */
+    private fun destination(goal: GoalNode, snapshot: AccessibilitySnapshot) {
+        val s = session!!
+        destinationWait?.let { w ->
+            if (!transportAccepted || w.before.snapshotId == snapshot.snapshotId) return
+            val effect = com.echoflow.recording.TeachingEffectVerifier.verify(ActionType.CLICK, listOf(w.node), w.before, snapshot, false, false)
+            if (effect.result == com.echoflow.recording.TeachingEffectResult.VERIFIED) {
+                completed.add(goal.id); destinationWait = null
+                transfer = transfer.copy(execution = "VERIFIED (${effect.evidence})")
+                logs.add(RunStepLog("${goal.id}#$actions", actionEpoch, epoch(), StepState.COMPLETED, goalId = goal.id,
+                    skill = GenericSkill.OPEN_SEMANTIC_DESTINATION, redactedMessage = "Semantic transfer verified: ${w.role} " +
+                        "source=${flow!!.sourcePackage} target=${s.targetPackage}"))
+                skill = null
+            } else if (now() - w.at >= 5_000) end(TerminalState.ASKED_USER, StopReason.UI_DIVERGENCE,
+                "The grounded control was activated but the destination was not verified. Please inspect the screen.")
+            return
+        }
+        chosen?.let { c ->
+            // Fresh reacquisition: exactly one current descriptor with the same identity and a still-safe click action.
+            val matches = snapshot.nodes.filter { n -> n.packageName == c.node.packageName && n.className == c.node.className &&
+                n.viewIdResourceName == c.node.viewIdResourceName && n.text == c.node.text && n.contentDescription == c.node.contentDescription &&
+                n.visibleToUser && n.enabled && n.clickable && !n.editable && !n.password &&
+                !SnapshotPrivacy.isSensitive(n.password, n.inputType) && n.accessibilityDataSensitive != true && 16 in n.supportedActions.orEmpty() }
+            val node = matches.singleOrNull() ?: matches.singleOrNull { it.childIndexPath == c.node.childIndexPath } ?: run {
+                transfer = transfer.copy(execution = "NOT_DISPATCHED (candidate not reacquired)")
+                end(TerminalState.ASKED_USER, StopReason.UI_DIVERGENCE, "The chosen control changed or disappeared; no action was taken."); return
+            }
+            chosen = null
+            if (node.selected == true) {
+                completed.add(goal.id); transfer = transfer.copy(execution = "VERIFIED (already selected)")
+                logs.add(RunStepLog("${goal.id}#$actions", epoch(), epoch(), StepState.COMPLETED, goalId = goal.id,
+                    skill = GenericSkill.OPEN_SEMANTIC_DESTINATION, redactedMessage = "Semantic destination already open: ${c.role}"))
+                return
+            }
+            if (actions >= 20) { end(TerminalState.STUCK, StopReason.TIMEOUT, "Semantic action budget exhausted"); return }
+            actions++; transportAccepted = false; skill = GenericSkill.OPEN_SEMANTIC_DESTINATION; actionEpoch = epoch()
+            destinationWait = DestinationWait(goal, snapshot, node, c.role, now())
+            transfer = transfer.copy(execution = "DISPATCHED")
+            val generation = token!!
+            port.dispatchChecked(ActionRequest(generation, s.sessionId, s.targetPackage, snapshot.snapshotId, ActionType.CLICK, node)) { result ->
+                if (generation != token) return@dispatchChecked
+                when (result) {
+                    ActionDispatchResult.Accepted -> transportAccepted = true
+                    ActionDispatchResult.Rejected -> { transfer = transfer.copy(execution = "BLOCKED")
+                        end(TerminalState.FAILED, StopReason.SAFETY_BLOCK, "Skill action was blocked") }
+                    is ActionDispatchResult.CredentialBlocked -> tick(result.snapshot)
+                }
+            }
+            return
+        }
+        if (groundingRequest != null) return
+        val g = grounder ?: run {
+            transfer = transfer.copy(ai = "UNAVAILABLE")
+            end(TerminalState.ASKED_USER, StopReason.USER_CLARIFICATION, "AI unavailable: cross-app semantic grounding needs Gemini. Open the destination yourself or teach this app."); return
+        }
+        if (groundingRequests >= 1) return
+        val set = com.echoflow.ai.SemanticGrounding.candidates(snapshot, epoch())
+        // Launch screens settle first: wait for a stable, populated candidate set before the single model call.
+        if (set.candidates.size < 3) { settleFrom = null; return }
+        val from = settleFrom ?: now().also { settleFrom = it }
+        if (now() - from < 1_000) return
+        val exemplar = exemplar(goal) ?: run { end(TerminalState.ASKED_USER, StopReason.USER_CLARIFICATION, goal.clarification); return }
+        val request = com.echoflow.ai.ResolveSemanticGoalRequest(com.echoflow.ai.LearnedGoalView(GoalKind.DESTINATION_OPENED.name, exemplar,
+            com.echoflow.ai.PrivacyProjection.safeText(flow!!.canonicalUtterance) ?: exemplar), flow!!.sourcePackage, s.targetPackage,
+            command?.let(com.echoflow.ai.PrivacyProjection::safeText), set.candidates)
+        val id = UUID.randomUUID().toString(); val generation = token!!
+        groundingRequest = id to set; groundingRequests++
+        transfer = transfer.copy(ai = "REQUESTED", grounding = "REQUESTED (${set.candidates.size} candidates)")
+        g.ground(request) { result -> grounded(generation, id, result) }
+    }
+    private fun grounded(generation: String, id: String, result: com.echoflow.ai.SemanticGoalResolution) {
+        if (generation != token || groundingRequest?.first != id) return
+        val set = groundingRequest!!.second; groundingRequest = null
+        when (result) {
+            is com.echoflow.ai.SemanticGoalResolution.Match -> {
+                val node = set.nodes[result.candidateId]
+                if (node == null) {
+                    transfer = transfer.copy(ai = "AVAILABLE", grounding = "INVALID_CANDIDATE_ID (candidateId out of range)")
+                    end(TerminalState.ASKED_USER, StopReason.USER_CLARIFICATION, "AI grounding was invalid; no action was taken."); return
+                }
+                chosen = Chosen(node, result.candidateId, result.semanticRole)
+                transfer = transfer.copy(ai = "AVAILABLE", learnedGoal = "${result.semanticRole} (demonstrated: " +
+                    "${flow!!.taskTemplate.goals.firstOrNull { it.predicate.kind == GoalKind.DESTINATION_OPENED }?.let(::exemplar) ?: "?"})",
+                    grounding = "SUCCESS: candidate ${result.candidateId} / semantic match")
+            }
+            is com.echoflow.ai.SemanticGoalResolution.NoMatch -> {
+                transfer = transfer.copy(ai = "AVAILABLE", grounding = outcome(result))
+                end(TerminalState.ASKED_USER, StopReason.USER_CLARIFICATION,
+                    if (result.outcome == com.echoflow.ai.AiOutcome.AI_NO_MATCH) "No control on this screen matches the learned goal. Please open it yourself."
+                    else "AI grounding rejected (${outcome(result)}); no action was taken.")
+            }
+            is com.echoflow.ai.SemanticGoalResolution.Unavailable -> {
+                transfer = transfer.copy(ai = if (result.outcome in setOf(com.echoflow.ai.AiOutcome.FIREBASE_NOT_INITIALIZED,
+                    com.echoflow.ai.AiOutcome.AI_PROVIDER_NOT_CONFIGURED)) "UNAVAILABLE" else "FAILED", grounding = outcome(result))
+                end(TerminalState.ASKED_USER, StopReason.USER_CLARIFICATION, "AI unavailable (${outcome(result)}); no action was taken.")
+            }
+        }
+    }
+    private fun outcome(result: com.echoflow.ai.SemanticGoalResolution) =
+        result.outcome.name + if (result.detail.isEmpty()) "" else ": ${result.detail}"
     fun cancel() { if (active) end(TerminalState.CANCELLED, StopReason.USER_CANCELLED, "Cancelled") }
     private fun logAction(goalId: String) {
         logs.add(RunStepLog("$goalId#$actions", actionEpoch, epoch(), StepState.COMPLETED,
@@ -143,10 +283,10 @@ class SemanticCoordinator(private val port: PlatformActionPort, private val now:
         val stopped = currentGoal ?: flow!!.taskTemplate.terminalGoalId
         if (state != TerminalState.COMPLETED) logs.add(RunStepLog(stopped, startEpoch, epoch(),
             if (reason == StopReason.CREDENTIAL_BOUNDARY || state == TerminalState.COMPLETED_TO_BOUNDARY) StepState.NOT_DISPATCHED else if (state == TerminalState.ASKED_USER) StepState.ASKED_USER else if (state == TerminalState.CANCELLED) StepState.CANCELLED else if (state == TerminalState.FAILED) StepState.FAILED else StepState.STUCK, reason,
-            goalId = currentGoal, skill = skill, redactedMessage = if (waiting != null && transportAccepted) "Transport accepted; effect unverified" else "No action dispatched"))
+            goalId = currentGoal, skill = skill, redactedMessage = if ((waiting != null || destinationWait != null) && transportAccepted) "Transport accepted; effect unverified" else "No action dispatched"))
         finished(RunLog(id = id, flowId = flow!!.id, startedAtEpochMs = startEpoch, endedAtEpochMs = epoch(), terminalState = state,
             steps = logs.toList(), reason = reason, stoppedAtStepId = if (state == TerminalState.COMPLETED) null else stopped))
-        waiting = null
+        waiting = null; destinationWait = null; chosen = null; groundingRequest = null
     }
     companion object {
         fun numericProgress(before: AccessibilitySnapshot, after: AccessibilitySnapshot, desired: String?): Boolean {

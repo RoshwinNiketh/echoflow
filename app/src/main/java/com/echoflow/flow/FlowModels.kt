@@ -121,12 +121,15 @@ typealias ConcreteStep = Step
 
 @Serializable enum class GoalKind {
     CONTEXT_ESTABLISHED, QUERY_SUBMITTED, ENTITY_LOCATED, ENTITY_SELECTED, COLLECTION_CONTAINS,
-    VALUE_EQUALS, OPTION_SELECTED, DESTINATION_SELECTED, SUMMARY_READY, USER_HANDOFF_READY, TASK_COMPLETE
+    VALUE_EQUALS, OPTION_SELECTED, DESTINATION_SELECTED, SUMMARY_READY, USER_HANDOFF_READY, TASK_COMPLETE,
+    /** App-independent: open the destination a one-tap demonstration reached. Value is the source exemplar label only. */
+    DESTINATION_OPENED
 }
 @Serializable enum class GenericSkill {
     OPEN_OR_FOCUS_SEARCH, ENTER_QUERY, SUBMIT_INPUT, SELECT_MATCHING_ENTITY, SELECT_ORDINAL_ENTITY,
     ACTIVATE_ANCHORED_CONTROL, ADJUST_NUMERIC_VALUE, SELECT_OPTION, SELECT_DESTINATION,
-    OPEN_SUMMARY, DISMISS_INTERRUPTION, SCROLL_TO_TARGET, BACK, ASK_USER
+    OPEN_SUMMARY, DISMISS_INTERRUPTION, SCROLL_TO_TARGET, BACK, ASK_USER,
+    OPEN_SEMANTIC_DESTINATION
 }
 @Serializable data class GoalPredicate(val kind: GoalKind, val value: SelectorValue? = null)
 /** Same-app realization is permitted only before this learned step in this observed scope. */

@@ -34,4 +34,7 @@ interface AiProvider {
     suspend fun synthesizeFlow(request: SynthesizeFlowRequest): FlowSynthesisResult
     suspend fun matchIntent(request: MatchIntentRequest): IntentDecision
     suspend fun resolveUiFallback(request: ResolveUiFallbackRequest): UiResolution
+    /** Cross-app grounding of a learned goal against a bounded sanitized candidate set. Proposal only. */
+    suspend fun resolveSemanticGoal(request: ResolveSemanticGoalRequest): SemanticGoalResolution =
+        SemanticGoalResolution.Unavailable("AI semantic grounding is unavailable")
 }

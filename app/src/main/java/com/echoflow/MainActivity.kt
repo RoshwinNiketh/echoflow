@@ -85,7 +85,7 @@ class MainActivity : Activity() {
             chooseApp { pkg ->
                 if (pkg == f.sourcePackage) { transcript.text = "Select a different app for semantic transfer"; return@chooseApp }
                 val s = AccessibilityObservation.sessions.start(pkg)
-                runtime.semantic.start(f, s, decision.slotValues); targetPackage = pkg; runtime.wake?.invoke(); launch(pkg)
+                runtime.semantic.start(f, s, decision.slotValues, command.text.toString()); targetPackage = pkg; runtime.wake?.invoke(); launch(pkg)
             }
         }
         button("Answer clarification") { answer() }
@@ -94,7 +94,7 @@ class MainActivity : Activity() {
         label("Learned flows").textSize = 20f
         flows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; layout.addView(flows)
         button("Advanced — diagnostics") {
-            transcript.text = runtime.diagnostics.describe(runtime.teaching.state)
+            transcript.text = runtime.diagnostics.describe(runtime.teaching.state) + "\n" + com.echoflow.ai.AiDiagnostics.last.describe()
         }
         setContentView(ScrollView(this).apply { addView(layout) }); renderFlows()
     }
@@ -102,7 +102,7 @@ class MainActivity : Activity() {
         if (runtime.replay.active || runtime.semantic.active || runtime.teaching.active) { transcript.text = "Cancel or stop the current session first"; return }
         intentGeneration++; aiJob?.cancel()
         when (val decision = IntentRouter.exact(command.text.toString(), runtime.repository.list())) {
-            is IntentDecision.Match -> runFlow(runtime.repository.get(decision.flowId)!!, decision.slotValues)
+            is IntentDecision.Match -> startMatched(runtime.repository.get(decision.flowId)!!, decision.slotValues, command.text.toString())
             is IntentDecision.Unknown -> {
                 clarification = null; transcript.text = "Matching command…"
                 val ticket = intentGeneration
@@ -114,7 +114,7 @@ class MainActivity : Activity() {
                     catch (_: Exception) { IntentDecision.Unknown("AI unavailable or request rejected; teach this command") }
                     if (ticket != intentGeneration || utterance != command.text.toString() || runtime.teaching.active || runtime.replay.active || runtime.semantic.active) return@launch
                     when (result) {
-                        is IntentDecision.Match -> runFlow(runtime.repository.get(result.flowId)!!, result.slotValues)
+                        is IntentDecision.Match -> startMatched(runtime.repository.get(result.flowId)!!, result.slotValues, utterance)
                         is IntentDecision.Clarify -> { clarification = result; transcript.text = result.question }
                         is IntentDecision.Unknown -> transcript.text = result.reason
                     }
@@ -123,6 +123,25 @@ class MainActivity : Activity() {
             is IntentDecision.Clarify -> { clarification = decision; transcript.text = decision.question }
         }
     }
+    /** Same app keeps deterministic replay; a different launcher app named in the command uses semantic transfer. */
+    private fun startMatched(flow: Flow, values: Map<String, String>, utterance: String) {
+        val requested = TransferRouting.requestedPackage(utterance, launcherApps())
+        if (TransferRouting.mode(flow, requested) == RunMode.SAME_APP_REPLAY) { runFlow(flow, values); return }
+        if (runtime.actionPort == null) { transcript.text = "Enable accessibility first"; return }
+        try {
+            runtime.teaching.stop()
+            val session = AccessibilityObservation.sessions.start(requested!!)
+            runtime.semantic.start(flow, session, values, utterance)
+            targetPackage = requested
+            transcript.text = if (TransferRouting.transferable(flow)) "Cross-app semantic transfer: ${flow.sourcePackage} -> $requested"
+                else "Cross-app transfer: this flow has no app-independent destination goal; re-teach it as one tap if needed"
+            runtime.wake?.invoke(); launch(requested)
+        } catch (_: IllegalArgumentException) { transcript.text = "Flow or slot validation failed; no run started" }
+    }
+    private fun launcherApps(): Map<String, String> =
+        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .associate { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
     private fun runFlow(flow: Flow, values: Map<String, String>) {
         if (runtime.actionPort == null) { transcript.text = "Enable accessibility first"; return }
         try {
@@ -228,7 +247,7 @@ class MainActivity : Activity() {
         return com.echoflow.reporting.RunReport.describe(log)
     }
     private fun renderStatus() {
-        status.text = "Accessibility: ${runtime.actionPort != null}\nTarget: ${targetPackage ?: "none"}\nTeaching: ${runtime.teaching.state} (${runtime.teaching.count} actions) ${runtime.teaching.message}\nRun: ${runtime.replay.state} ${runtime.replay.message}\n${lastRun()}\n${runtime.persistenceError ?: ""}"
+        status.text = "Accessibility: ${runtime.actionPort != null}\nTarget: ${targetPackage ?: "none"}\nTeaching: ${runtime.teaching.state} (${runtime.teaching.count} actions) ${runtime.teaching.message}\nRun: ${runtime.replay.state} ${runtime.replay.message}\nSemantic: ${if (runtime.semantic.active) "ACTIVE" else "IDLE"} ${runtime.semantic.message}\n${runtime.semantic.transfer.describe()}\n${com.echoflow.ai.AiDiagnostics.last.describe()}\n${lastRun()}\n${runtime.persistenceError ?: ""}"
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

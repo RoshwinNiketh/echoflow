@@ -695,11 +695,26 @@ object TeachingCompiler {
                 }
             }
         }
-        val goals = semanticGoals + insertions + GoalNode("terminal", GoalPredicate(if (kind == TerminalKind.USER_HANDOFF) GoalKind.USER_HANDOFF_READY else GoalKind.TASK_COMPLETE),
-            (semanticGoals + insertions).map { it.id }, setOf(GenericSkill.ASK_USER))
+        // One reviewed tap that completed the task is an app-independent "open this destination" intent.
+        // The exemplar label is source evidence for cross-app grounding only; same-app replay keeps its concrete step.
+        val single = evidence.singleOrNull()
+        val destination = if (kind == TerminalKind.COMPLETION && slots.isEmpty() && single?.action == ActionType.CLICK)
+            destinationLabel(single)?.let { GoalNode("destination0", GoalPredicate(GoalKind.DESTINATION_OPENED, SelectorValue.Literal(it)),
+                allowedSkills = setOf(GenericSkill.OPEN_SEMANTIC_DESTINATION, GenericSkill.ASK_USER),
+                clarification = "Which control opens the learned destination in this app?") } else null
+        val learned = if (destination != null) listOf(destination) else semanticGoals + insertions
+        val goals = learned + GoalNode("terminal", GoalPredicate(if (kind == TerminalKind.USER_HANDOFF) GoalKind.USER_HANDOFF_READY else GoalKind.TASK_COMPLETE),
+            learned.map { it.id }, setOf(GenericSkill.ASK_USER))
         return Flow(id = UUID.randomUUID().toString(), name = command.take(160), description = "Reviewed physical demonstration",
             sourcePackage = pkg, intentExamples = emptyList(), slots = slots, concreteSteps = steps,
             canonicalUtterance = command, taskTemplate = TaskTemplate(goals, "terminal"), terminalCondition = TerminalCondition(kind, terminal))
             .also(FlowValidator::requireValid)
+    }
+    private fun destinationLabel(a: DemonstratedAction): String? {
+        val n = a.selected ?: return null
+        if (n.editable || n.password) return null
+        fun safe(v: String?) = com.echoflow.ai.PrivacyProjection.safeText(v)?.trim()?.takeIf { it.isNotEmpty() }
+        return safe(n.text) ?: safe(n.contentDescription) ?: a.context.filter { it.parentNodeId == n.nodeId && !it.editable && !it.password }
+            .mapNotNull { safe(it.text ?: it.contentDescription) }.distinct().singleOrNull()
     }
 }

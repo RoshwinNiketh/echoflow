@@ -25,6 +25,16 @@ samples establish only initial feasibility, not selectors, recording or automati
   values are 1–20, at most 20 actions, 30 seconds globally. Unsupported navigation,
   off-screen rows, extra prerequisites and unknown values ask instead of guessing.
   Source insertion metadata is ignored in cross-app mode. Broader bonus planning remains deferred.
+- Gemini cross-app destination transfer (DESTINATION_OPENED) applies only to flows taught
+  as exactly one reviewed tap ending in ordinary completion; multi-step and handoff flows
+  gain no transferable goal, and flows saved before this goal existed must be re-taught.
+  The target app is named only via a whole launcher label in the command. One grounding
+  call per run receives at most 40 sanitized clickable candidates (integer ID, safe label,
+  resource name, class, selected state); the proposal is re-validated, reacquired on a
+  fresh snapshot, SafetyGate-checked and executed once by the existing executor, then
+  verified by TeachingEffectVerifier within 5 s. Destinations whose tab does not expose a
+  selected/state change or a verifiable navigation transition end ASKED_USER, not success.
+  Missing Firebase configuration yields AI unavailable. Not yet physically tested.
 - Changed screens can skip verified satisfied steps or ask specifically. Autonomous
   popup dismissal, scroll-search and mid-run continuation/resume remain deferred.
 - Teaching interception suspends completely during IME visibility. A target tap while
