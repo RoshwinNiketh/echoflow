@@ -27,6 +27,12 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
 
     override fun read(limits: SnapshotLimits): NodeRead {
         var clipped = false
+        var metadataClipped = false
+        fun metadata(value: CharSequence?): String? {
+            if (value == null) return null
+            if (value.length > limits.maxTextLength) metadataClipped = true
+            return value.subSequence(0, minOf(value.length, limits.maxTextLength)).toString()
+        }
         fun text(value: CharSequence?): String? {
             if (value == null) return null
             if (value.length > limits.maxTextLength) clipped = true
@@ -38,8 +44,8 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
         val bounds = Rect().also(node::getBoundsInScreen)
         val actions = node.actionList
         return NodeRead(UiNodeDescriptor(
-            nodeId = "", packageName = packageName.orEmpty(), className = text(node.className),
-            viewIdResourceName = text(node.viewIdResourceName),
+            nodeId = "", packageName = packageName.orEmpty(), className = metadata(node.className),
+            viewIdResourceName = metadata(node.viewIdResourceName),
             // Do not even read sensitive text/description values from the platform.
             text = if (sensitive) null else text(node.text),
             contentDescription = if (sensitive) null else text(node.contentDescription),
@@ -50,7 +56,7 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             selected = node.isSelected, checked = node.isChecked,
             supportedActions = actions.take(limits.maxActionsPerNode).map { it.id },
             focused = node.isFocused,
-        ), clipped, actions.size > limits.maxActionsPerNode)
+        ), clipped, actions.size > limits.maxActionsPerNode, metadataClipped)
     }
 
     @Suppress("DEPRECATION")

@@ -52,6 +52,7 @@ class ReplayCoordinator(private val port: PlatformActionPort, private val now: (
     private var before: AccessibilitySnapshot? = null
     private var rung: SelectorRung? = null
     private var dispatched = false
+    private var contextDrift = false
     private val logs = mutableListOf<RunStepLog>()
     private val realized = mutableSetOf<String>()
     private var pendingGoal: GoalNode? = null
@@ -69,7 +70,7 @@ class ReplayCoordinator(private val port: PlatformActionPort, private val now: (
         this.flow = flow; this.session = session; token = UUID.randomUUID().toString()
         index = 0; start = now(); stepStart = start; startEpoch = epoch(); stepEpoch = startEpoch
         logs.clear(); realized.clear(); pendingGoal = null; pendingSkill = null; skillActions = 0
-        before = null; dispatched = false; message = "Waiting for ${flow.sourcePackage}"
+        before = null; dispatched = false; contextDrift = false; message = "Waiting for ${flow.sourcePackage}"
         state = RunState.WAITING_FOR_TARGET
     }
 
@@ -151,40 +152,47 @@ class ReplayCoordinator(private val port: PlatformActionPort, private val now: (
         }
         if (step == null) {
             if (changedSlots.any { slot -> slot.boundGoalIds.any { it !in realized } }) { ask("The requested parameter never reached its verified insertion state."); return }
-            if (StateVerifier.matches(f.terminalCondition.pattern, snapshot)) end(TerminalState.COMPLETED, null, "Verified completion")
+            if (f.terminalCondition.kind == TerminalKind.COMPLETION && StateVerifier.matches(f.terminalCondition.pattern, snapshot))
+                end(TerminalState.COMPLETED, null, "Verified completion")
             return
         }
         if (state == RunState.WAITING_POSTCONDITION) {
             if (!dispatched || snapshot.snapshotId == before?.snapshotId) return
             val input = input(step)
+            val current = SelectorResolver.resolve(step.selectors, snapshot, slots)
+            if (current == Selection.Ambiguous) { ask("More than one control matches after this step. Inspect the result before continuing."); return }
             val textVerified = step.action == ActionType.SET_TEXT &&
-                (SelectorResolver.resolve(step.selectors, snapshot, slots) as? Selection.Unique)?.node?.text == input
-            val changedTarget = (SelectorResolver.resolve(step.selectors, snapshot, slots) as? Selection.Unique)?.node?.let { n ->
+                (current as? Selection.Unique)?.node?.text == input
+            val changedTarget = (current as? Selection.Unique)?.node?.let { n ->
                 val old = (SelectorResolver.resolve(step.selectors, before!!, slots) as? Selection.Unique)?.node
                 old != null && ((n.selected != null && old.selected != null && n.selected != old.selected) ||
                     (n.checked != null && old.checked != null && n.checked != old.checked) || n.focused != old.focused)
             } == true
             val discriminatingPattern = step.expectedBefore != step.expectedAfter
-            if (textVerified || (StateVerifier.changed(before!!, snapshot) && StateVerifier.matches(step.expectedAfter, snapshot) &&
-                    (discriminatingPattern || changedTarget || step.action in setOf(ActionType.SCROLL_FORWARD, ActionType.SCROLL_BACKWARD)))) {
-                logs.add(RunStepLog(step.id, stepEpoch, epoch(), StepState.COMPLETED, selectorRung = rung))
-                index++; stepStart = now(); stepEpoch = epoch(); before = null; dispatched = false; rung = null
+            val verified = when (step.action) {
+                ActionType.SET_TEXT -> textVerified
+                ActionType.CLICK, ActionType.LONG_CLICK -> ClickPostcondition.verified(step, before!!, snapshot, slots, current)
+                else -> StateVerifier.changed(before!!, snapshot) && StateVerifier.matches(step.expectedAfter, snapshot) &&
+                    (discriminatingPattern || changedTarget || step.action in setOf(ActionType.SCROLL_FORWARD, ActionType.SCROLL_BACKWARD))
+            }
+            if (verified) {
+                logs.add(RunStepLog(step.id, stepEpoch, epoch(), StepState.COMPLETED, selectorRung = rung,
+                    redactedMessage = if (contextDrift) "screen context drift tolerated; deterministic target uniquely resolved" else null))
+                index++; stepStart = now(); stepEpoch = epoch(); before = null; dispatched = false; rung = null; contextDrift = false
                 state = RunState.RUNNING
+                completeOrdinaryFinalStep(changedSlots)
             }
             return
         }
         if (step.action == ActionType.SET_TEXT &&
             (SelectorResolver.resolve(step.selectors, snapshot, slots) as? Selection.Unique)?.node?.text == input(step)) {
             logs.add(RunStepLog(step.id, stepEpoch, epoch(), StepState.COMPLETED, redactedMessage = "Input already satisfied"))
-            index++; stepStart = now(); stepEpoch = epoch(); return
+            index++; stepStart = now(); stepEpoch = epoch(); completeOrdinaryFinalStep(changedSlots); return
         }
         // Skip only a discriminating postcondition; equal before/after patterns cannot establish satisfaction.
         if (step.expectedBefore != step.expectedAfter && StateVerifier.matches(step.expectedAfter, snapshot)) {
             logs.add(RunStepLog(step.id, stepEpoch, epoch(), StepState.COMPLETED, redactedMessage = "Postcondition already satisfied"))
-            index++; stepStart = now(); stepEpoch = epoch(); return
-        }
-        if (!StateVerifier.matches(step.expectedBefore, snapshot)) {
-            ask("Step ${index + 1} (${step.action}) cannot continue on this screen. Is a dialog covering the target, or has its state changed? Close the interruption or restore this step's screen."); return
+            index++; stepStart = now(); stepEpoch = epoch(); completeOrdinaryFinalStep(changedSlots); return
         }
         if (step.requiresUserConfirmation) { ask("Please confirm this step before continuing."); return }
         val selected = if (step.action in setOf(ActionType.BACK, ActionType.WAIT)) null else
@@ -193,6 +201,11 @@ class ReplayCoordinator(private val port: PlatformActionPort, private val now: (
                 Selection.Ambiguous -> { ask("More than one control matches this step. Which control should be used?"); return }
                 Selection.Unresolved -> { ask("The learned control is missing. Restore it or teach this changed screen."); return }
             }
+        contextDrift = !StateVerifier.matches(step.expectedBefore, snapshot)
+        if (contextDrift && selected?.rung !in setOf(SelectorRung.RESOURCE_ID, SelectorRung.CONTENT_DESCRIPTION,
+                SelectorRung.TEXT, SelectorRung.ANCHORED, SelectorRung.ORDINAL)) {
+            ask("Step ${index + 1} (${step.action}) cannot continue on this screen. Restore its structural context."); return
+        }
         before = snapshot; rung = selected?.rung; dispatched = false; state = RunState.WAITING_POSTCONDITION
         val generation = token!!
         val request = ActionRequest(generation, s.sessionId, s.targetPackage, snapshot.snapshotId,
@@ -204,6 +217,12 @@ class ReplayCoordinator(private val port: PlatformActionPort, private val now: (
     }
 
     fun cancel() { if (active || state == RunState.ASKING_USER) end(TerminalState.CANCELLED, StopReason.USER_CANCELLED, "Cancelled") }
+    private fun completeOrdinaryFinalStep(changedSlots: List<Slot>) {
+        val f = flow!!
+        if (index == f.steps.size && f.terminalCondition.kind == TerminalKind.COMPLETION &&
+            changedSlots.all { slot -> slot.boundGoalIds.all { it in realized } })
+            end(TerminalState.COMPLETED, null, "Verified final taught step")
+    }
     private fun input(step: Step) = when (val i = step.input) {
         is StepInput.Literal -> i.value
         is StepInput.SlotReference -> slots[i.slotId]
@@ -236,7 +255,8 @@ class ReplayCoordinator(private val port: PlatformActionPort, private val now: (
                 TerminalState.STUCK -> StepState.STUCK
                 else -> StepState.FAILED
             }, reason, rung, goalId = pendingGoal?.id, skill = pendingSkill,
-            redactedMessage = if (dispatched) "Transport accepted; effect unverified" else "No action dispatched"))
+            redactedMessage = if (dispatched && contextDrift) "screen context drift tolerated; deterministic target uniquely resolved; effect unverified"
+                else if (dispatched) "Transport accepted; effect unverified" else "No action dispatched"))
         state = when (outcome) {
             TerminalState.COMPLETED -> RunState.COMPLETED
             TerminalState.COMPLETED_TO_BOUNDARY -> RunState.HANDOFF

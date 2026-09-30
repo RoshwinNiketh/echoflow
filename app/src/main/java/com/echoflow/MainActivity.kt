@@ -93,9 +93,8 @@ class MainActivity : Activity() {
         button("Open accessibility settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         label("Learned flows").textSize = 20f
         flows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; layout.addView(flows)
-        button("Advanced — observation metrics") {
-            val s = AccessibilityObservation.sessions.repository.read().currentSnapshot
-            transcript.text = if (s == null) "No current snapshot" else "Nodes: ${s.metrics.normalizedCount}; complete: ${!s.incomplete}; duration: ${s.metrics.traversalDurationMs} ms"
+        button("Advanced — diagnostics") {
+            transcript.text = runtime.diagnostics.describe(runtime.teaching.state)
         }
         setContentView(ScrollView(this).apply { addView(layout) }); renderFlows()
     }

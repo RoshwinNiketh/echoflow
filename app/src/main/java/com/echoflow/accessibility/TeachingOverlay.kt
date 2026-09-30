@@ -12,20 +12,33 @@ import com.echoflow.safety.*
 /** Created and destroyed by the service. MotionEvent is copied synchronously, never retained. */
 internal class TeachingOverlay(private val service: AccessibilityService, private val handler: Handler,
     private val coordinator: TeachingCoordinator, private val sessions: AccessibilitySessionController,
-    private val capture: () -> AccessibilitySnapshot?, private val owner: TargetWindowOwner) : TeachingRelayPort {
+    private val capture: () -> AccessibilitySnapshot?, private val owner: TargetWindowOwner,
+    private val diagnostics: ObservationDiagnostics) : TeachingRelayPort {
     private val manager = service.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
     private var overlay: View? = null
     private val points = mutableListOf<TouchPoint>()
     private var downAt = 0L
     private var invalid = false
     private var beforeTouch: AccessibilitySnapshot? = null
+    private fun report(reason: OverlayArmReason, scale: Float?, exceptionClass: String? = null) {
+        // A diagnostic-only read after an earlier gate must not interrupt its existing return/removal path.
+        val observedScale = scale ?: runCatching { service.magnificationController.scale }.getOrNull()
+        diagnostics.overlay = OverlayDiagnostic(coordinator.state, reason, owner.imeVisible, observedScale, overlay != null, exceptionClass)
+    }
     fun arm() {
+        var scale: Float? = null
         if (!coordinator.active || coordinator.state != TeachingState.ARMING || owner.imeVisible ||
-            service.magnificationController.scale != 1f) { removeOverlay(); return }
-        val s = coordinator.session ?: return
+            service.magnificationController.scale.also { scale = it } != 1f) {
+            val reason = OverlayArmDiagnostics.earlyReason(coordinator.active, coordinator.state, owner.imeVisible, scale ?: 1f)!!
+            removeOverlay(); report(reason, scale); return
+        }
+        val s = coordinator.session ?: run { report(OverlayArmReason.NO_CURRENT_SESSION, scale); return }
         val snapshot = sessions.repository.read().currentSnapshot
-        if (SafetyGate.evaluate(snapshot, s.sessionId, s.targetPackage, System.currentTimeMillis()) != SafetyDecision.ALLOW) { removeOverlay(); return }
-        if (overlay != null) return
+        val safety = SafetyGate.evaluate(snapshot, s.sessionId, s.targetPackage, System.currentTimeMillis())
+        if (safety != SafetyDecision.ALLOW) {
+            removeOverlay(); report(OverlayArmDiagnostics.safetyReason(snapshot != null, safety)!!, scale); return
+        }
+        if (overlay != null) { report(OverlayArmReason.ALREADY_ARMED, scale); return }
         val view = object : View(service) {
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 if (!coordinator.active) { removeOverlay(); return true }
@@ -83,14 +96,15 @@ internal class TeachingOverlay(private val service: AccessibilityService, privat
         val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
-        try { manager.addView(view, params); overlay = view }
-        catch (_: RuntimeException) { coordinator.stop() }
+        try { manager.addView(view, params); overlay = view; report(OverlayArmReason.ARMED, scale) }
+        catch (e: RuntimeException) { coordinator.stop(); report(OverlayArmReason.ADD_VIEW_FAILED, scale, e.javaClass.name.take(255)) }
     }
     override fun removeOverlay(): Boolean {
         points.clear(); beforeTouch = null
-        val view = overlay ?: return true
+        val view = overlay ?: run { diagnostics.overlay = diagnostics.overlay.copy(overlayPresent = false); return true }
         return try { manager.removeViewImmediate(view); val absent = view.parent == null
             if (absent) overlay = null
+            diagnostics.overlay = diagnostics.overlay.copy(overlayPresent = overlay != null)
             absent
         } catch (_: RuntimeException) { false }
     }

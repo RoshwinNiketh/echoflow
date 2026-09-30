@@ -6,12 +6,14 @@ import com.echoflow.replay.*
 import com.echoflow.recording.*
 import com.echoflow.storage.FlowRepository
 import com.echoflow.accessibility.AccessibilityObservation
+import com.echoflow.accessibility.ObservationDiagnostics
 import com.echoflow.reporting.HandoffSignal
 import com.echoflow.reporting.HandoffSignalPort
 import java.io.File
 
 /** Shared domain state. A new process restores flows/reports, never observation or automation. */
 class EchoFlowRuntime private constructor(context: Context) {
+    val diagnostics = ObservationDiagnostics()
     val repository = FlowRepository(File(context.filesDir, "flows-v3.json"))
     var actionPort: PlatformActionPort? = null
     var teachingPort: TeachingRelayPort? = null

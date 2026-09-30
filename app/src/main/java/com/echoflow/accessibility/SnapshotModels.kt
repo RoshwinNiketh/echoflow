@@ -34,7 +34,10 @@ enum class CaptureStatus {
 
 enum class IncompleteReason {
     NODE_LIMIT, DEPTH_LIMIT, TIME_LIMIT, CHILD_REQUEST_LIMIT, TEXT_LIMIT,
-    SIBLING_LIMIT, ACTION_LIMIT, CHILD_UNAVAILABLE, NODE_UNAVAILABLE, FOREIGN_SUBTREE,
+    SIBLING_LIMIT, ACTION_LIMIT, CHILD_UNAVAILABLE, NODE_UNAVAILABLE, FOREIGN_SUBTREE, METADATA_LIMIT;
+
+    /** Bounded text/context enrichment loss is non-fatal; structural/unknown coverage loss stays closed. */
+    val isAutomationFatal: Boolean get() = this != TEXT_LIMIT && this != SIBLING_LIMIT
 }
 
 data class SnapshotMetrics(
@@ -72,7 +75,8 @@ class AccessibilitySnapshot internal constructor(
     val screenSignature: ScreenSignature,
     val metrics: SnapshotMetrics,
 ) {
-    val incomplete: Boolean get() = metrics.truncated
+    val incomplete: Boolean get() = metrics.incompleteReasons.any { it.isAutomationFatal } ||
+        (metrics.truncated && metrics.incompleteReasons.isEmpty())
 }
 
 data class PackageTransition(

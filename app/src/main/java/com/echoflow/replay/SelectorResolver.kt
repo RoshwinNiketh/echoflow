@@ -88,6 +88,15 @@ object SelectorResolver {
 
 /** Structural patterns contain reviewed resource IDs only, never snapshot IDs or labels. */
 object StateVerifier {
+    /** Advisory structural overlap only. Never used to recognize a terminal boundary. */
+    fun coverage(pattern: ScreenSignature?, snapshot: AccessibilitySnapshot): Double {
+        if (pattern == null || snapshot.incomplete || pattern.packageName != snapshot.targetPackage ||
+            (pattern.windowClassName != null && pattern.windowClassName != snapshot.windowClassName)) return 0.0
+        val anchors = pattern.anchorViewIds.toSet()
+        if (anchors.isEmpty()) return 0.0
+        val visible = snapshot.nodes.filter { it.visibleToUser }.mapNotNull { it.viewIdResourceName }.toSet()
+        return anchors.count { it in visible }.toDouble() / anchors.size
+    }
     fun matches(pattern: ScreenSignature?, snapshot: AccessibilitySnapshot): Boolean = pattern != null &&
         !snapshot.incomplete && pattern.packageName == snapshot.targetPackage && pattern.anchorViewIds.isNotEmpty() &&
         (pattern.windowClassName == null || pattern.windowClassName == snapshot.windowClassName) &&

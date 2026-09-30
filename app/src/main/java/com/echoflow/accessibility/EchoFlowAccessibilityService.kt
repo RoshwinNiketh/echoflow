@@ -14,8 +14,8 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     private val engine = AccessibilitySnapshotEngine(sessions)
     private val handler = Handler(Looper.getMainLooper())
     private val runtime by lazy { EchoFlowRuntime.get(this) }
-    private val owner by lazy { TargetWindowOwner(this) }
-    private val overlay by lazy { TeachingOverlay(this, handler, runtime.teaching, sessions, ::capture, owner) }
+    private val owner by lazy { TargetWindowOwner(this, runtime.diagnostics) }
+    private val overlay by lazy { TeachingOverlay(this, handler, runtime.teaching, sessions, ::capture, owner, runtime.diagnostics) }
     private val handoff by lazy { HandoffBanner(this, handler) }
     private val executor by lazy { ServiceActionExecutor(this, sessions, owner, ::capture) { token ->
         (runtime.replay.active && runtime.replay.token == token) || (runtime.semantic.active && runtime.semantic.token == token)
@@ -26,9 +26,12 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         val r = Runnable { task() }; handler.postDelayed(r, delay)
         ScheduledCapture { handler.removeCallbacks(r) }
     }, SystemClock::elapsedRealtime, { request ->
+        val timestamp = System.currentTimeMillis()
+        var rootAvailable = false
         val result = engine.capture(request.session.targetPackage, request.trigger, null, request.session, request.revision) {
-            owner.root(request.session)?.let(::AndroidSnapshotNode)
+            owner.root(request.session)?.also { rootAvailable = true }?.let(::AndroidSnapshotNode)
         }
+        runtime.diagnostics.capture = CaptureDiagnostic.from(result, request.session.targetPackage, timestamp, rootAvailable)
         runtime.teaching.snapshot(result.snapshot?.takeUnless { it.incomplete }, owner.imeVisible); overlay.arm()
     })
     override fun onServiceConnected() {
@@ -46,10 +49,17 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         }
     }
     private fun capture(): AccessibilitySnapshot? {
-        val active = sessions.state() as? AccessibilitySessionState.Active ?: return null
-        return engine.capture(active.targetPackage, SnapshotTrigger.MANUAL_REQUEST, expectedSession = active) {
-            owner.root(active)?.let(::AndroidSnapshotNode)
-        }.snapshot?.takeUnless { it.incomplete }
+        val timestamp = System.currentTimeMillis()
+        val active = sessions.state() as? AccessibilitySessionState.Active ?: run {
+            runtime.diagnostics.capture = CaptureDiagnostic.from(CaptureResult(CaptureStatus.SESSION_INACTIVE), null, timestamp, false)
+            return null
+        }
+        var rootAvailable = false
+        val result = engine.capture(active.targetPackage, SnapshotTrigger.MANUAL_REQUEST, expectedSession = active) {
+            owner.root(active)?.also { rootAvailable = true }?.let(::AndroidSnapshotNode)
+        }
+        runtime.diagnostics.capture = CaptureDiagnostic.from(result, active.targetPackage, timestamp, rootAvailable)
+        return result.snapshot?.takeUnless { it.incomplete }
     }
     private fun wake() {
         generation++

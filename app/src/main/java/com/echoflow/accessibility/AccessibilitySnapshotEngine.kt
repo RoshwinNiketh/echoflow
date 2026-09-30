@@ -12,7 +12,8 @@ internal interface SnapshotNode : AutoCloseable {
     fun child(index: Int): SnapshotNode?
 }
 
-internal data class NodeRead(val values: UiNodeDescriptor, val textClipped: Boolean = false, val actionsClipped: Boolean = false)
+internal data class NodeRead(val values: UiNodeDescriptor, val textClipped: Boolean = false,
+    val actionsClipped: Boolean = false, val metadataClipped: Boolean = false)
 
 /** One canonical walker; no handle leaves capture, and no platform connection is owned here. */
 class AccessibilitySnapshotEngine(
@@ -77,6 +78,8 @@ class AccessibilitySnapshotEngine(
                     reasons.add(IncompleteReason.TEXT_LIMIT)
                 if (read.actionsClipped || (value.supportedActions?.size ?: 0) > limits.maxActionsPerNode)
                     reasons.add(IncompleteReason.ACTION_LIMIT)
+                if (read.metadataClipped || listOf(value.className, value.viewIdResourceName).any { (it?.length ?: 0) > limits.maxTextLength })
+                    reasons.add(IncompleteReason.METADATA_LIMIT)
                 val id = "n${nodes.size}"
                 val node = SnapshotPrivacy.sanitize(value.copy(nodeId = id, parentNodeId = parentId,
                     childIndexPath = path, className = value.className?.take(limits.maxTextLength),
@@ -151,6 +154,6 @@ class AccessibilitySnapshotEngine(
         val snapshot = AccessibilitySnapshot(UUID.randomUUID().toString(), session.sessionId, timestamp,
             session.targetPackage, foreground ?: session.targetPackage, windowClass, trigger,
             contextualNodes, pruned, signature, metrics)
-        return finish(CaptureResult(if (snapshot.incomplete) CaptureStatus.TRUNCATED else CaptureStatus.SUCCESS, snapshot))
+        return finish(CaptureResult(if (metrics.truncated) CaptureStatus.TRUNCATED else CaptureStatus.SUCCESS, snapshot))
     }
 }
