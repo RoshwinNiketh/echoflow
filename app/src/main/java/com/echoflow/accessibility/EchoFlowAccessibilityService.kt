@@ -1,89 +1,108 @@
 package com.echoflow.accessibility
 
 import android.accessibilityservice.AccessibilityService
-import android.view.accessibility.AccessibilityEvent
 import android.content.Intent
-import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
-import com.echoflow.recording.RecordingSource
-import com.echoflow.recording.SourceInspection
-import com.echoflow.recording.RecordingEvent
-import com.echoflow.recording.TeachingRecording
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
+import com.echoflow.EchoFlowRuntime
 
-/** Sole platform connection owner. Observation/teaching only; no dispatch, persistence or networking. */
+/** Sole owner of every platform root, overlay, gesture and accessibility action. */
 class EchoFlowAccessibilityService : AccessibilityService() {
     private val sessions = AccessibilityObservation.sessions
     private val engine = AccessibilitySnapshotEngine(sessions)
     private val handler = Handler(Looper.getMainLooper())
-    private val recorder by lazy { TeachingRecording.get(packageName) }
-    private val coalescer = CaptureCoalescer(sessions, CaptureScheduler { delayMs, task ->
-        val callback = Runnable { task() }
-        handler.postDelayed(callback, delayMs)
-        ScheduledCapture { handler.removeCallbacks(callback) }
+    private val runtime by lazy { EchoFlowRuntime.get(this) }
+    private val owner by lazy { TargetWindowOwner(this, runtime.diagnostics) }
+    private val overlay by lazy { TeachingOverlay(this, handler, runtime.teaching, sessions, ::capture, owner, runtime.diagnostics, handoff::remove) }
+    private val handoff by lazy { HandoffBanner(this, handler) { runtime.teaching.active } }
+    private val executor by lazy { ServiceActionExecutor(this, sessions, owner, ::capture) { token ->
+        (runtime.replay.active && runtime.replay.token == token) || (runtime.semantic.active && runtime.semantic.token == token)
+    } }
+    private var generation = 0L
+    private var connected = false
+    private val coalescer = CaptureCoalescer(sessions, CaptureScheduler { delay, task ->
+        val r = Runnable { task() }; handler.postDelayed(r, delay)
+        ScheduledCapture { handler.removeCallbacks(r) }
     }, SystemClock::elapsedRealtime, { request ->
-        val result = engine.capture(request.session.targetPackage, request.trigger, request.windowClassName,
-            request.session, request.revision) { rootInActiveWindow?.let(::AndroidSnapshotNode) }
-        recorder.onCapture(result)
+        val timestamp = System.currentTimeMillis()
+        var rootAvailable = false
+        val result = engine.capture(request.session.targetPackage, request.trigger, null, request.session, request.revision) {
+            owner.root(request.session)?.also { rootAvailable = true }?.let(::AndroidSnapshotNode)
+        }
+        runtime.diagnostics.capture = CaptureDiagnostic.from(result, request.session.targetPackage, timestamp, rootAvailable)
+        runtime.teaching.snapshot(result.snapshot?.takeUnless { it.incomplete }, owner.imeVisible, owner.foregroundChanged); overlay.arm()
     })
-    private var windowSessionId: String? = null
-    private var windowClass: String? = null
-
+    override fun onServiceConnected() {
+        connected = true
+        runtime.actionPort = executor; runtime.teachingPort = overlay; runtime.wake = ::wake
+        runtime.handoffPort = handoff
+        sessions.addSessionListener(changed)
+    }
+    private val changed: () -> Unit = {
+        handler.post {
+            owner.reset(); overlay.removeOverlay()
+            if (sessions.state() is AccessibilitySessionState.Active) handoff.remove()
+            if (runtime.teaching.session != null && runtime.teaching.active && !sessions.isCurrent(runtime.teaching.session!!)) runtime.teaching.stop()
+            if (sessions.state() is AccessibilitySessionState.Idle) { runtime.replay.cancel(); runtime.semantic.cancel() }
+        }
+    }
+    private fun capture(): AccessibilitySnapshot? {
+        val timestamp = System.currentTimeMillis()
+        val active = sessions.state() as? AccessibilitySessionState.Active ?: run {
+            runtime.diagnostics.capture = CaptureDiagnostic.from(CaptureResult(CaptureStatus.SESSION_INACTIVE), null, timestamp, false)
+            return null
+        }
+        var rootAvailable = false
+        val result = engine.capture(active.targetPackage, SnapshotTrigger.MANUAL_REQUEST, expectedSession = active) {
+            owner.root(active)?.also { rootAvailable = true }?.let(::AndroidSnapshotNode)
+        }
+        runtime.diagnostics.capture = CaptureDiagnostic.from(result, active.targetPackage, timestamp, rootAvailable)
+        return result.snapshot?.takeUnless { it.incomplete }
+    }
+    private fun wake() {
+        generation++
+        val ticket = generation
+        fun schedule() {
+            handler.postDelayed({
+                if (!connected || ticket != generation) return@postDelayed
+                if (!runtime.replay.active && !runtime.semantic.active && !runtime.teaching.active) { overlay.removeOverlay(); return@postDelayed }
+                val snapshot = capture()
+                runtime.teaching.snapshot(snapshot, owner.imeVisible, owner.foregroundChanged); overlay.arm(); runtime.replay.tick(snapshot); runtime.semantic.tick(snapshot)
+                if (runtime.replay.active || runtime.semantic.active || runtime.teaching.active) schedule() else overlay.removeOverlay()
+            }, 150)
+        }
+        schedule()
+    }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val active = sessions.state() as? AccessibilitySessionState.Active ?: return
-        if (event == null) return
-        val observedPackage = event.packageName?.take(256)?.toString()
+        if (event == null || !connected) return
+        val observed = event.packageName?.take(256)?.toString()
         val trigger = when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> SnapshotTrigger.WINDOW_STATE_CHANGED
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> SnapshotTrigger.WINDOW_CONTENT_CHANGED
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> SnapshotTrigger.VIEW_CLICKED
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> SnapshotTrigger.VIEW_TEXT_CHANGED
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> SnapshotTrigger.VIEW_CLICKED
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> SnapshotTrigger.VIEW_SCROLLED
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> SnapshotTrigger.VIEW_FOCUSED
-            AccessibilityEvent.TYPE_VIEW_SELECTED -> SnapshotTrigger.VIEW_SELECTED
             else -> SnapshotTrigger.UNKNOWN
         }
-        if (recorder.acceptsEvents(active.sessionId)) {
-            val actionEvent = trigger == SnapshotTrigger.VIEW_CLICKED ||
-                trigger == SnapshotTrigger.VIEW_TEXT_CHANGED || trigger == SnapshotTrigger.VIEW_SCROLLED
-            val sensitive = actionEvent && observedPackage == active.targetPackage && event.isPassword
-            var inspection = SourceInspection(skipped = true)
-            var source: RecordingSource? = null
-            // Never inspect a foreign source or any source for non-action diagnostic events.
-            if (actionEvent && observedPackage == active.targetPackage && !sensitive) {
-                inspection = SourceInspection()
-                try {
-                    val platformNode = event.source
-                    inspection = SourceInspection(present = platformNode != null)
-                    if (platformNode != null) {
-                        val handle = AndroidSnapshotNode(platformNode)
-                        try {
-                            val matched = handle.packageName == active.targetPackage
-                            inspection = inspection.copy(packageMatched = matched)
-                            if (matched) source = handle.recordingSource(active.targetPackage, engine.limits.maxTextLength)
-                        } finally { handle.close() }
-                    }
-                } catch (_: RuntimeException) { inspection = inspection.copy(readFailed = true) }
-            }
-            // All received types reach counters, including foreign and omitted action events.
-            recorder.onEvent(RecordingEvent(active.sessionId, observedPackage.orEmpty(), trigger,
-                System.currentTimeMillis(), event.eventTime, source, sensitive, inspection))
-        }
-        if (observedPackage != active.targetPackage) {
+        if (observed != active.targetPackage) {
             coalescer.cancelPending()
-            windowClass = null
-            val result = sessions.packageMismatch(active, observedPackage, trigger, System.currentTimeMillis())
-            recorder.onCapture(result)
-            return
+            val snapshot = capture()
+            if (snapshot == null) sessions.packageMismatch(active, observed, trigger, System.currentTimeMillis())
+            runtime.teaching.snapshot(snapshot, owner.imeVisible, owner.foregroundChanged); overlay.arm(); return
         }
-        if (trigger == SnapshotTrigger.UNKNOWN || trigger == SnapshotTrigger.VIEW_FOCUSED ||
-            trigger == SnapshotTrigger.VIEW_SELECTED || active.targetPackage == packageName) return
-        if (windowSessionId != active.sessionId) { windowSessionId = active.sessionId; windowClass = null }
-        if (trigger == SnapshotTrigger.WINDOW_STATE_CHANGED) windowClass = event.className?.take(engine.limits.maxTextLength)?.toString()
-        coalescer.onEvent(active, trigger, windowClass)
+        if (trigger != SnapshotTrigger.UNKNOWN) coalescer.onEvent(active, trigger, null)
     }
-
-    override fun onInterrupt() { sessions.stop() }
-    override fun onUnbind(intent: Intent?): Boolean { sessions.stop(); return super.onUnbind(intent) }
-    override fun onDestroy() { sessions.stop(); coalescer.close(); super.onDestroy() }
+    private fun disconnect() {
+        connected = false; generation++; runtime.replay.cancel(); runtime.semantic.cancel(); runtime.teaching.stop(); overlay.removeOverlay()
+        handoff.remove(); runtime.handoffPort = null
+        runtime.actionPort = null; runtime.teachingPort = null; runtime.wake = null
+        sessions.removeSessionListener(changed); sessions.stop(); owner.reset(); coalescer.close(); handler.removeCallbacksAndMessages(null)
+    }
+    override fun onInterrupt() { disconnect() }
+    override fun onUnbind(intent: Intent?): Boolean { disconnect(); return super.onUnbind(intent) }
+    override fun onDestroy() { disconnect(); super.onDestroy() }
 }

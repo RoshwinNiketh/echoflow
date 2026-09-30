@@ -93,11 +93,12 @@ class SnapshotEngineTest {
         assertEquals(listOf("Item"), contextual.last().siblingTexts)
         assertFalse(contextual.any { "secret" in it.siblingTexts })
     }
-    @Test fun siblingLimitMarksIncomplete() {
+    @Test fun siblingLimitReportsBoundedContextLoss() {
         val root = FakeNode(node(), listOf(FakeNode(node(text = "One")), FakeNode(node(text = "Two")), FakeNode(node(text = "Three"))))
         val result = capture(root, limits.copy(maxSiblingTexts = 1))
         assertEquals(CaptureStatus.TRUNCATED, result.status)
         assertTrue(IncompleteReason.SIBLING_LIMIT in result.snapshot!!.metrics.incompleteReasons)
+        assertFalse(result.snapshot!!.incomplete)
     }
     @Test fun traversalIdsUniqueAndParentsLocal() {
         val root = FakeNode(node(), listOf(FakeNode(node(text = "A")), FakeNode(node(text = "B"))))

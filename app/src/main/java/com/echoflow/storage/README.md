@@ -1,4 +1,6 @@
-# Storage boundary (planned)
+# Storage
 
-Own versioned Flow, RecordedTrace, and RunLog persistence. No database or persistence
-implementation yet. Decide retention, encryption, deletion, and migration before capture.
+FlowRepository persists validated Flow v3 and at most 20 finished RunLog v2 records in
+an Android private AtomicFile with a strict version-1 envelope. No snapshots, raw teaching
+evidence, gestures, screenshots, continuations or credentials enter this repository.
+Unsupported or malformed data is rejected, never automatically migrated/overwritten.

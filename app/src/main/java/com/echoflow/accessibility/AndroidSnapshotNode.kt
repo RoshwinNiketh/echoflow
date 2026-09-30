@@ -16,7 +16,8 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
     /** One source, no walk and no text/description getter, even for ordinary input. */
     fun recordingSource(expectedPackage: String, maxMetadataLength: Int): RecordingSource? {
         if (packageName != expectedPackage) return null
-        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, node.inputType)
+        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, node.inputType) ||
+            (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
         val bounds = Rect().also(node::getBoundsInScreen)
         return RecordingSource(expectedPackage, node.viewIdResourceName?.take(maxMetadataLength),
             node.className?.take(maxMetadataLength)?.toString(),
@@ -26,18 +27,26 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
 
     override fun read(limits: SnapshotLimits): NodeRead {
         var clipped = false
+        var metadataClipped = false
+        fun metadata(value: CharSequence?): String? {
+            if (value == null) return null
+            if (value.length > limits.maxTextLength) metadataClipped = true
+            return value.subSequence(0, minOf(value.length, limits.maxTextLength)).toString()
+        }
         fun text(value: CharSequence?): String? {
             if (value == null) return null
             if (value.length > limits.maxTextLength) clipped = true
             return value.subSequence(0, minOf(value.length, limits.maxTextLength)).toString()
         }
         val inputType = node.inputType
-        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, inputType)
+        val dataSensitive = if (Build.VERSION.SDK_INT >= 34) node.isAccessibilityDataSensitive else null
+        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, inputType) ||
+            dataSensitive == true
         val bounds = Rect().also(node::getBoundsInScreen)
         val actions = node.actionList
         return NodeRead(UiNodeDescriptor(
-            nodeId = "", packageName = packageName.orEmpty(), className = text(node.className),
-            viewIdResourceName = text(node.viewIdResourceName),
+            nodeId = "", packageName = packageName.orEmpty(), className = metadata(node.className),
+            viewIdResourceName = metadata(node.viewIdResourceName),
             // Do not even read sensitive text/description values from the platform.
             text = if (sensitive) null else text(node.text),
             contentDescription = if (sensitive) null else text(node.contentDescription),
@@ -47,7 +56,9 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             childIndexPath = emptyList(), inputType = inputType, focusable = node.isFocusable,
             selected = node.isSelected, checked = node.isChecked,
             supportedActions = actions.take(limits.maxActionsPerNode).map { it.id },
-        ), clipped, actions.size > limits.maxActionsPerNode)
+            focused = node.isFocused,
+            accessibilityDataSensitive = dataSensitive,
+        ), clipped, actions.size > limits.maxActionsPerNode, metadataClipped)
     }
 
     @Suppress("DEPRECATION")

@@ -1,6 +1,7 @@
 package com.echoflow.reporting
 
 import com.echoflow.flow.SelectorRung
+import com.echoflow.flow.GenericSkill
 import com.echoflow.intent.IntentDecision
 import kotlinx.serialization.Serializable
 
@@ -26,6 +27,8 @@ data class RunStepLog(
     val selectorRung: SelectorRung? = null,
     val aiFallbackUsed: Boolean = false,
     val redactedMessage: String? = null,
+    val goalId: String? = null,
+    val skill: GenericSkill? = null,
 )
 
 @Serializable
@@ -49,4 +52,19 @@ data class RunLog(
     val continuation: RunContinuation? = null,
 ) {
     init { require(schemaVersion == 2) { "Unsupported RunLog schema version: $schemaVersion" } }
+}
+
+object RunReport {
+    fun describe(log: RunLog): String {
+        val outcome = when (log.terminalState) {
+            TerminalState.COMPLETED -> "Succeeded: verified completion"
+            TerminalState.COMPLETED_TO_BOUNDARY -> "Succeeded up to the learned handoff; finish payment or authentication yourself"
+            TerminalState.ASKED_USER -> "Needs your answer; completion unverified"
+            TerminalState.STUCK -> "Stuck; completion unverified"
+            TerminalState.CANCELLED -> "Cancelled; completion unverified"
+            TerminalState.FAILED -> "Failed; completion unverified"
+            null -> "Incomplete report"
+        }
+        return "$outcome. Stopped at: ${log.stoppedAtStepId ?: "end"}; reason: ${log.reason ?: "verified completion"}"
+    }
 }

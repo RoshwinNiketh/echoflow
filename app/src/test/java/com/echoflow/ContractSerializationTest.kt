@@ -117,18 +117,21 @@ class ContractSerializationTest {
     @Test fun matcherUsesCompactSummary() {
         val request = MatchIntentRequest("Find an item", listOf(FlowSummary(
             "search", "Search", "Search for an item", listOf("Find an item"),
-            listOf(SlotSummary("query", "Search term", SlotType.TEXT, true, false)), "example.shop")))
+            listOf(SlotSummary("query", "Search term", SlotType.TEXT, true, false,
+                semanticRole = "query", demonstratedValue = "Sample item")), "example.shop")))
         val encoded = json.encodeToString(request)
         assertEquals(request, json.decodeFromString<MatchIntentRequest>(encoded))
         assertFalse(encoded.contains("selectors"))
-        assertFalse(encoded.contains("demonstratedValue"))
+        assertTrue(encoded.contains("Sample item"))
+        assertTrue(encoded.contains("semanticRole"))
+        assertTrue(encoded.contains("synthesis"))
         assertThrows(SerializationException::class.java) {
             json.decodeFromString<MatchIntentRequest>("""{"utterance":"Find","availableFlows":[${json.encodeToString(flow())}]}""")
         }
     }
 
     @Test fun oldFlowVersionRejected() {
-        val old = json.encodeToString(flow()).replace("\"schemaVersion\":2", "\"schemaVersion\":1")
+        val old = json.encodeToString(flow()).replace("\"schemaVersion\":3", "\"schemaVersion\":1")
         assertThrows(IllegalArgumentException::class.java) { json.decodeFromString<Flow>(old) }
     }
 
@@ -151,6 +154,10 @@ class ContractSerializationTest {
         listOf("restaurant"), mapOf("item" to "Margherita"), emptyList())
 
     private fun flow(slots: List<Slot> = emptyList(), steps: List<Step> = emptyList()) = Flow(
-        id = "pizza", name = "Order", description = "Food order", targetPackage = "example.food",
-        intentExamples = listOf("Order food"), slots = slots, steps = steps)
+        id = "pizza", name = "Order", description = "Food order", sourcePackage = "example.food",
+        intentExamples = listOf("Order food"), slots = slots, concreteSteps = steps,
+        canonicalUtterance = "Order food", taskTemplate = TaskTemplate(listOf(GoalNode("end",
+            GoalPredicate(GoalKind.TASK_COMPLETE), allowedSkills = setOf(GenericSkill.ASK_USER))), "end"),
+        terminalCondition = TerminalCondition(TerminalKind.USER_HANDOFF,
+            ScreenSignature("example.food", null, listOf("boundary"), emptyList())))
 }
