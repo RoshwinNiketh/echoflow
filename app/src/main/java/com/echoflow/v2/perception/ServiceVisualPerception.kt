@@ -195,7 +195,9 @@ class ServiceVisualPerception(private val service: AccessibilityService,
                     op.sampleCaptureTotalMs += duration
                     op.measured.updateAndGet { it.copy(captureMs = duration) }
                     if (reason == PerceptionFailure.SCREENSHOT_SECURE_WINDOW) {
-                        op.diagnostics.updateAndGet { it?.copy(rejectionReason = CaptureRejection.SECURE_WINDOW) }
+                        op.diagnostics.updateAndGet { it?.copy(rejectionReason = CaptureRejection.SECURE_WINDOW,
+                            captureSafety = it.captureSafety.copy(decision = CaptureSafetyDecision.BLOCK,
+                                reason = CaptureRejection.SECURE_WINDOW, secureWindowDetected = true)) }
                         stop(op, reason); return
                     }
                     if (reason == PerceptionFailure.SCREENSHOT_INVALID_WINDOW &&
@@ -612,6 +614,8 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         op.diagnostics.updateAndGet { previous -> value.copy(readinessChecks = op.readinessChecks,
             readinessWaitMs = op.readinessWaitMs, capturedImageWidth = previous?.capturedImageWidth,
             capturedImageHeight = previous?.capturedImageHeight, geometry = previous?.geometry, ocr = previous?.ocr ?: value.ocr,
+            captureSafety = if (value.captureSafety.decision == CaptureSafetyDecision.NOT_CHECKED)
+                previous?.captureSafety ?: value.captureSafety else value.captureSafety,
             stability = previous?.stability ?: value.stability, startup = previous?.startup ?: value.startup) }
     }
 
@@ -624,7 +628,7 @@ class ServiceVisualPerception(private val service: AccessibilityService,
             PerceptionFailure.TARGET_CHANGED -> "Window changed during capture; no graph retained"
             PerceptionFailure.TARGET_FOREGROUND_LOST -> "Requested package lost the foreground; no frame retained"
             PerceptionFailure.TARGET_WINDOW_TIMEOUT -> "Launch deadline reached without a safe frame from the current target-window generation"
-            PerceptionFailure.SAFETY_REJECTED -> "Credential, sensitive or unknown screen; capture refused"
+            PerceptionFailure.SAFETY_REJECTED -> "Local capture safety refused; see credential, boundary or metadata diagnostics"
             PerceptionFailure.V1_SESSION_ACTIVE -> "Stop the current V1 session before capturing"
             PerceptionFailure.SCREENSHOT_INTERVAL_TOO_SHORT -> "Android screenshot interval too short; retry manually later"
             PerceptionFailure.SCREENSHOT_SECURE_WINDOW -> "Android refused capture of a secure window"

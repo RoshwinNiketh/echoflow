@@ -18,6 +18,8 @@ enum class CaptureRejection {
     TARGET_WINDOW_CHANGED, TARGET_GEOMETRY_CHANGED, DISPLAY_OCCLUSION_CHANGED, INVALID_WINDOW_GEOMETRY,
     DISPLAY_GEOMETRY_UNAVAILABLE, PLATFORM_METADATA_UNAVAILABLE,
     PRIVACY_STATE_UNAVAILABLE, PRIVACY_SENSITIVE, V1_SESSION_ACTIVE,
+    PASSWORD_FIELD_PRESENT, OTP_FIELD_PRESENT, AUTHENTICATION_BOUNDARY, PAYMENT_BOUNDARY,
+    CAPTURE_SESSION_MISMATCH, CAPTURE_OWNERSHIP_MISMATCH, CAPTURE_METADATA_STALE,
     BITMAP_GEOMETRY_MISMATCH, SECURE_WINDOW,
 }
 
@@ -49,6 +51,7 @@ data class CaptureDiagnostics(
     val stability: StabilityDiagnostics = StabilityDiagnostics(),
     val startup: LaunchDiagnostics = LaunchDiagnostics(),
     val foregroundOwnership: ForegroundOwnership = ForegroundOwnership.NONE,
+    val captureSafety: CaptureSafetyDiagnostics = CaptureSafetyDiagnostics(),
 ) {
     fun describe(): String = "Capture mode: ${captureMode ?: "UNSUPPORTED_API"}" +
         "\nrequestedPackage=$requestedPackage\nsdkInt=$sdkInt" +
@@ -61,5 +64,6 @@ data class CaptureDiagnostics(
         "\nreadinessWaitMs=$readinessWaitMs\ncapturedImage=${capturedImageWidth ?: "?"}×${capturedImageHeight ?: "?"}" +
         "\nmaskedWindowCount=$maskedWindowCount foregroundOwnership=$foregroundOwnership" +
         "\n\n${geometry?.describe() ?: "Geometry: NOT_CAPTURED"}" +
+        "\n\n${captureSafety.describe()}" +
         "\n\n${startup.describe()}\n\n${stability.describe()}\n\n${ocr.describe()}"
 }

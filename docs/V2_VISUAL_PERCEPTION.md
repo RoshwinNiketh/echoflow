@@ -32,7 +32,7 @@ case the user reported hardware dimensions but zero stability samples and no OCR
 The exact failure code, device model, app version, repetitions and worktree identity
 were not supplied. Cold-start success with the new launch policy remains **NOT TESTED**.
 
-The latest user report supplies two further Android 16 / SDK 36 observations. A true
+An earlier user report supplies two further Android 16 / SDK 36 observations. A true
 cold force-stop run returned SUCCESS with 27 accepted lines, 317 raw characters,
 23 blocks, 27 raw lines and 51 words; capture/preprocess/OCR/graph/total were
 9/11/226/8/8327 ms. Generation 2, one same-package rebind and one stale callback were
@@ -45,6 +45,18 @@ the bounded confirmation grace and exact coordinate-space classification below.
 Both fixes still require physical cold/hot retesting. Device model, app version,
 date, repetitions, exact worktree identity and redacted evidence remain unspecified;
 these observations do not change formal test statuses.
+
+The latest user-reported Zomato test of the committed V2 milestone on this branch
+selected one correct active/focused application window on Android 16 / SDK 36,
+1272×2800, with TARGET ownership. It then failed SAFETY_REJECTED / PRIVACY_SENSITIVE
+at 786 ms, before any screenshot, stability sample, preview or OCR. Target binding
+was generation 1 at 765 ms with no rebind. This establishes a local pre-capture policy
+refusal; it is not an Android secure-window error or ML Kit failure. The previous
+diagnostic did not distinguish which action-gate condition fired, so the exact
+Zomato node/condition cannot be recovered from this report. No screenshot or UI text
+was requested or retained to infer it. The capture-safety change below remains
+physically unverified; device model, app version, date, repetitions and exact tested
+artifact identity were not supplied. The current repository base is e945734.
 
 ## Architecture
 
@@ -61,7 +73,7 @@ V1 coordinators, selectors, compiler, AI provider and SafetyGate behavior are un
 V2 neither requires nor starts AccessibilityObservation.sessions.
 
 **Only screenshot pixels generate visual elements.** The existing canonical snapshot
-engine and SafetyGate are reused strictly for capture privacy permission, in a separate
+engine is reused for the V2 CaptureSafetyGate, in a separate
 short-lived private observation context that is cleared immediately. No second tree
 walker exists; no accessibility labels, paths, IDs or selectors populate OCR elements.
 A current target-package application window must be established before capture, before
@@ -84,10 +96,11 @@ never an incomplete accessibility root's geometry. Changing the fallback mask sc
 invalidates the current generation and resets launch evidence. This protects foreign
 content while retaining visible app content.
 
-Credential permission remains a separate mandatory check through the existing canonical
-engine/SafetyGate using the CHOSEN window root, not rootInActiveWindow. Missing/incomplete
-privacy evidence, credentials or sensitive UI returns SAFETY_REJECTED with a specific
-privacy reason. Dynamic apps can still be refused when safe capture cannot be established.
+Credential permission remains a mandatory V2 capture check through the existing canonical
+engine using the CHOSEN window root, not rootInActiveWindow. Missing/incomplete credential
+inspection metadata or affirmative credential/payment/authentication evidence returns
+SAFETY_REJECTED with a specific reason. General potentially private content and unknown
+screen semantics alone no longer refuse RAM-only local perception.
 V1 behavior is unchanged. Window events trigger metadata re-resolution during launch.
 Same-package window/geometry/mask replacement creates a fresh generation; foreign
 foreground fails TARGET_FOREGROUND_LOST. Unknown or missing ownership authorizes no
@@ -99,6 +112,90 @@ Further changes then refuse publication rather than running OCR repeatedly.
 An invalid/secure window screenshot error never falls back to capturing another app.
 Visual boxes and IDs authorize no actions. There is no candidate grounding or gesture
 adapter in this milestone; any future action must separately establish current safety.
+
+## Capture safety, outbound privacy and action safety
+
+The former path was ServiceCaptureGate.check → canonical engine capture →
+SafetyGate.evaluate → any non-ALLOW verdict mapped to PRIVACY_SENSITIVE. That reused
+an action-authorization policy for permission to look locally. V1 SafetyGate hands off
+on any visible password/redaction flag or broad label/identifier words including
+"pay", "payment", "place order", "login" and "code" in qualified credential phrases;
+it also blocks a screen with no visible readable label/resource identifier. Separately,
+AndroidSnapshotNode deliberately sets the canonical password/redaction flag for both
+actual platform passwords and general Android accessibilityDataSensitive nodes. The
+capture path formerly treated that general redaction as an actual credential blocker.
+Any of these applicable conditions could produce the reported opaque refusal. The
+report does not identify which one was present. V1 SafetyGate, its redaction behavior
+and its existing tests are unchanged.
+
+The architecture now separates four responsibilities:
+
+1. **Capture Safety Gate:** permit local RAM-only perception of a confidently owned
+   current target, while refusing affirmative credential/payment/authentication
+   boundaries and unavailable safety inspection metadata. Implemented in this pass.
+2. **Local Visual Perception:** screenshot → stability → bundled on-device OCR →
+   VisualUiGraph. Content still comes exclusively from pixels; icons remain future work.
+3. **Outbound Privacy Projection:** a future minimized/redacted visual graph before
+   any JSON-to-LLM/network transmission. No V2 projection or network path is implemented
+   or authorized by local capture permission. V1's existing projection is unchanged.
+4. **Action Safety Gate:** independently authorize any future physical action against
+   current session/target/safety evidence. Local perception grants no action authority.
+
+CaptureSafetyGate consumes one complete, fresh, session/ownership-matched canonical
+snapshot from the existing walker. It does not walk platform nodes again. Ordinary
+editable search boxes, multiple generic editors, delivery/location/account/navigation
+labels, restaurant/item names, prices and unlabeled unknown app semantics can be
+perceived locally. Android's general data-sensitive flag contributes a diagnostic
+count and still suppresses accessibility text/description/hint reads; by itself it
+does not establish a password. A null root, incomplete structural inspection, empty
+snapshot, wrong session, stale snapshot (>1500 ms or future timestamp), or foreign
+ownership still fails closed. Unknown semantics and unavailable safety metadata are
+different conditions.
+
+Actual platform password flags and all existing password InputType variations remain
+hard blockers (PASSWORD_FIELD_PRESENT). The adapter adds transient CredentialEvidence
+flags to the canonical descriptor, separately from V1's conservative password/redaction
+flag. These flags have no serialization codec and contain no strings/values. For
+editors, generic bounded resource metadata and non-sensitive hint metadata identify
+explicit OTP/verification-code, password/passcode, UPI PIN/CVV/CVC/card-number fields.
+Hints are skipped for password/data-sensitive nodes; their text and description getters
+also stay unread. Canonical field text is never used as credential evidence.
+
+Already-sanitized non-editable canonical labels may identify direct "Enter verification
+code", "Enter UPI PIN", "Confirm payment" or biometric authentication prompts. A strong
+field label may also identify an adjacent editor in the same observed parent (at most
+two sibling positions away). An adjacent sign-in title plus an explicit email/phone
+identifier field establishes authentication context. Unrelated navigation labels or
+words such as account/order/code/login/pay alone do not. OTP/auth/payment evidence
+reports OTP_FIELD_PRESENT, AUTHENTICATION_BOUNDARY or PAYMENT_BOUNDARY. These finite,
+bounded generic heuristics are not a comprehensive multilingual credential recognizer;
+missing app semantics are not invented, and actual platform password/protection evidence
+still wins. No package-specific safe list or executable app rule is introduced.
+
+Android secure/protected capture refusal remains SCREENSHOT_SECURE_WINDOW / SECURE_WINDOW
+and immediately stops capture without retries or fallback. Public accessibility metadata
+does not expose another app's FLAG_SECURE, so secureWindowDetected means an affirmative
+platform refusal was observed, not a pre-capture guarantee of an unprotected window.
+System credential surfaces cannot become screenshot targets: selection still requires
+the exact foreground launcher application; the system window itself is never targeted.
+
+Capture diagnostics now show ALLOW_LOCAL_PERCEPTION/BLOCK/NOT_CHECKED, a specific reason,
+inspectedNodeCount, passwordNodeCount, editableNodeCount, focusedEditableCount,
+sensitiveNodeCount, dataSensitiveNodeCount, OTP/authentication/payment/secure flags and
+metadataComplete. legacyActionDecision shows the unchanged old SafetyGate verdict for
+comparison only and never authorizes or vetoes V2 capture. Metadata-only polling preserves
+the last actual capture-safety check; every screenshot and publication still requires a
+fresh check. Counts/flags/enums only survive the private observation context; no passwords,
+OTP values, entered text, labels, resource IDs or full nodes appear in these diagnostics.
+Capture failures now say to inspect credential/boundary/metadata diagnostics instead of
+declaring all sensitive or unknown screens uncapturable. PRIVACY_SENSITIVE is retained
+as a legacy enum value but is no longer emitted by the capture gate.
+
+There are still no screenshot files, PNG/JPEG encoding, cache/temp image writes, database
+or SharedPreferences images, MediaStore writes, uploads or V2 networking. Preview and
+all image variants remain RAM-only and recycle through the existing lifecycle. Manual
+Android screenshots of the V2 diagnostics dialog remain possible; target secure-window
+handling is unchanged.
 
 ## Resources, threading and bounds
 
@@ -384,7 +481,7 @@ Bundled Latin recognition uses `com.google.mlkit:text-recognition:16.0.1` and
    once in Android settings so the service reloads its capabilities.
 3. Open EchoFlow, tap **V2 — Capture app screen**, and pick an installed launcher app.
    This explicitly requests one bounded benchmark and launches that exact app. No AI is invoked.
-4. Leave the ordinary, non-sensitive target screen visible while capture/OCR finishes
+4. Leave the ordinary, non-credential target screen visible while capture/OCR finishes
    (allow 25 seconds for a first run to cover launch plus bounded grace and fifteen-second
    processing bounds). Do not type, open notifications or switch
    windows during processing. Returning too early invalidates the operation.
@@ -428,6 +525,23 @@ do not guess a package. Run `adb shell am force-stop <verified-package>` and lau
 app through EchoFlow. These are manual physical test commands, not executable app policy.
 Do not use pm clear, uninstall, data reset or logout. Cold success remains unverified.
 
+For this capture-policy retest, first reproduce the SAME ordinary Zomato screen that
+was refused. Install the updated debug APK with `adb install -r` without clearing data;
+stop V1 runs/teaching and keep EchoFlow accessibility enabled. Open that ordinary app
+screen, return to EchoFlow, choose **V2 — Capture app screen** → Zomato, and leave it
+visible for up to 25 seconds without opening login/payment flows or switching apps.
+Return to EchoFlow and open **V2 — Show last graph**. Expected first change:
+captureSafetyDecision=ALLOW_LOCAL_PERCEPTION and no PRIVACY_SENSITIVE refusal, with
+hardware dimensions and positive stability samples, followed by OCR and graph stages.
+If the screen has readable text, check rawLineCount/acceptedLineCount and SUCCESS;
+another explicit capture/OCR failure must be diagnosed independently. Inspect both
+the new capture-safety reason/counts and legacyActionDecision. If the same screen is
+still refused, report only the safe counts/flags/reason; no private field values are
+needed. A genuine credential/payment/auth screen must still return a specific blocker
+with no preview. Do not enter real credentials/payments just to test a boundary. Repeat
+ordinary hot/cold attempts separately, recording device/OS, app/version, date, repetitions,
+base commit e945734 plus worktree diff identity and manually redacted evidence.
+
 Diagnostics include requested package/SDK, window/application/target counts, chosen
 window ID/type/active/focused/bounds, display bounds, selection/rejection reason, readiness
 checks/wait and returned image size. These are memory-only safe metadata, with no node
@@ -470,6 +584,12 @@ callbacks, scheduling alignment and expiry. Geometry tests cover exact display/w
 classification, display priority, neither-match rejection, outward scaling/offset,
 clamping, physical normalization, invalid dimensions, API 30–33 constraints and diagnostics.
 None establish physical success for these two fixes.
+Capture-safety unit tests additionally verify ordinary/no/multiple editors, unknown
+semantics, redaction-vs-password separation, password input types, strong OTP/auth/payment
+evidence, unrelated navigation, session/ownership/freshness/incomplete metadata, platform
+secure refusal, no private diagnostic values, transient flags and unchanged V1 handoff
+outcomes. Existing V1 safety tests remain unchanged. These are policy tests, not evidence
+that the reported Zomato screen now captures or that all credential UIs are recognized.
 
 Planned later milestones: icon recognition, spatial grouping, minimized JSON → local
 laptop LLM, element-ID action planning, visual teaching and visual verification. None

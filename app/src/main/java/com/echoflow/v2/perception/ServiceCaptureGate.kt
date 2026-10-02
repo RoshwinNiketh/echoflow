@@ -8,7 +8,6 @@ import android.os.Build
 import android.view.Display
 import android.view.accessibility.AccessibilityWindowInfo
 import com.echoflow.accessibility.*
-import com.echoflow.safety.SafetyDecision
 import com.echoflow.safety.SafetyGate
 import com.echoflow.v2.model.*
 
@@ -78,11 +77,13 @@ internal class ServiceCaptureGate(private val service: AccessibilityService,
                         }
                     }
                     val snapshot = result.snapshot
-                    if (snapshot == null || snapshot.incomplete)
-                        return reject(PerceptionFailure.SAFETY_REJECTED, CaptureRejection.PRIVACY_STATE_UNAVAILABLE)
-                    if (SafetyGate.evaluate(snapshot, session.sessionId, targetPackage, System.currentTimeMillis()) != SafetyDecision.ALLOW)
-                        return reject(PerceptionFailure.SAFETY_REJECTED, CaptureRejection.PRIVACY_SENSITIVE)
-                    return selected
+                    val now = System.currentTimeMillis()
+                    val safety = CaptureSafetyGate.evaluate(snapshot, session.sessionId, targetPackage, now)
+                        .copy(legacyActionDecision = SafetyGate.evaluate(snapshot, session.sessionId, targetPackage, now))
+                    diagnostic = diagnostic.copy(captureSafety = safety)
+                    if (safety.decision != CaptureSafetyDecision.ALLOW_LOCAL_PERCEPTION)
+                        return reject(PerceptionFailure.SAFETY_REJECTED, safety.reason ?: CaptureRejection.PRIVACY_STATE_UNAVAILABLE)
+                    return selected.copy(diagnostics = diagnostic)
                 } finally { sessions.stop() }
             } finally {
                 if (Build.VERSION.SDK_INT < 33) { @Suppress("DEPRECATION") windows.forEach { it.recycle() } }
