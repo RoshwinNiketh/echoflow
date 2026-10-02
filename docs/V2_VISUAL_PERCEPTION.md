@@ -7,6 +7,12 @@ with no action planning or dispatch.
 Formal screenshot quality, OCR accuracy and box accuracy evidence remain **NOT TESTED**;
 user-reported observations below do not change prescribed test statuses.
 No existing T1–T14, B1–B3 or F1–F8 evidence status changes.
+The latest milestone request reports physically successful perception on YouTube,
+Zomato cold/home and Zomato dynamic menu UI. The new post-OCR spatial layer is documented
+in [V2_SPATIAL_UI_GRAPH.md](V2_SPATIAL_UI_GRAPH.md); its own physical retest remains pending.
+It consumes only the completed flat graph, adds separately measured spatialGraphMs and
+bounded groups/contexts to the existing benchmark, and adds no screenshot persistence,
+LLM, network, icon recognition or action dispatch. V1 behavior remains unchanged.
 The user reported an Android 16 physical attempt refused with TARGET_NOT_READY before
 OCR. This establishes a readiness failure, not successful capture/OCR or performance.
 The previous generic message did not identify which readiness clause failed. Device
@@ -591,6 +597,75 @@ secure refusal, no private diagnostic values, transient flags and unchanged V1 h
 outcomes. Existing V1 safety tests remain unchanged. These are policy tests, not evidence
 that the reported Zomato screen now captures or that all credential UIs are recognized.
 
-Planned later milestones: icon recognition, spatial grouping, minimized JSON → local
+Spatial grouping is implemented as the bounded geometric enrichment described in
+[V2_SPATIAL_UI_GRAPH.md](V2_SPATIAL_UI_GRAPH.md), with physical validation pending.
+Planned later milestones: icon recognition, minimized JSON → local
 laptop LLM, element-ID action planning, visual teaching and visual verification. None
 are implemented here; no icon/VLM model, server, network client or autonomous loop exists.
+
+## Metadata retry and diagnostic run lifecycle (physical retest pending)
+
+`PRIVACY_STATE_UNAVAILABLE` currently means the canonical snapshot is absent, empty,
+or structurally incomplete. It is not proof that a credential field was found. A final
+publication safety check can fail after stable-frame OCR has already produced lines;
+the reported combination can therefore come from one run. The supplied evidence does
+not identify whether Android returned no root or which traversal limit/failure occurred.
+New scalar diagnostics expose `metadataCaptureStatus` and enum-only
+`metadataIncompleteReasons` to distinguish these cases without field values.
+
+V2 retries only this unavailable/incomplete condition at 125 ms intervals, with a
+maximum **1,000 ms cumulative metadata wait per run**. Recovery pauses wait accounting;
+later unavailable episodes consume the remaining budget. New generations and stages
+never replenish it. In an uninterrupted episode the deadline is absolute, not a sliding
+timeout. A complete check at the deadline may recover; a late check cannot. Existing
+launch, confirmation, sampling and OCR deadlines/constants remain unchanged and can
+terminate earlier. Timeout fails closed. The six `safetyMetadata*` retry scalars report
+actual retry count, cumulative wait, constants, recovery and final completeness.
+Wait reports elapsed time including scheduler lateness; the budget cannot guarantee
+Android callback punctuality, and a late complete callback cannot authorize publication.
+
+Retries re-resolve ownership and synchronously recapture metadata through the existing
+canonical walker; they take no screenshots and run no OCR. A screenshot returned while
+metadata is unavailable is closed before retrying; only after recovery may normal
+sampling obtain a replacement. A held software candidate cannot enter OCR until a
+fresh safety check succeeds. During launch, existing same-package rebind rules clear
+old-generation frame/stage evidence; during OCR/publication the binding remains exact.
+Foreign/unknown ownership, stale/session mismatch, password, OTP, authentication,
+payment and secure-window rejection retain fail-closed behavior. Affirmative evidence
+in a partial snapshot blocks immediately rather than being hidden by incompleteness.
+Final publication retries retain only current-run RAM state and never repeat OCR or
+spatial construction. Cancellation, service disconnect and existing deadlines remove
+the pending metadata continuation and release owned resources.
+
+Every accepted explicit capture request receives a process-wide monotonic in-memory
+`perceptionRunId`; a disconnected request also has an ID. A request refused while another
+capture is active does not start a new run. The service's screenshot token is that ID.
+Selection, startup, stability, safety, OCR, both graphs and timing payloads belong to
+the terminal result's `PerceptionRunDiagnostics` parent; the preview also carries its
+own ID. The formatter prints matching `*RunId` fields for every stage. At request start,
+the synchronized runtime replaces the result, clears/recycles preview and all old
+stage/timing data, and displays CURRENT RUN IN PROGRESS with the new ID.
+
+Screenshot conversion checks generation/token. OCR callbacks check invalidation;
+spatial construction is synchronous on that same worker. Their final main-thread
+publication checks exact operation identity and a fresh locked safety capture. The
+runtime additionally checks its cancellation ticket, processing state and callback run
+ID, rejects duplicate/stale completions, and closes any mismatched preview. Stage data
+from run N cannot overwrite run N+1. The legacy port adapter assigns the request parent
+to untagged legacy results only; the production service sends explicitly tagged results.
+
+The benchmark always shows screenshot/OCR/flat/spatial SUCCESS, FAILED or NOT_RUN,
+with reasons, run IDs and flat/spatial counts. Early safety rejection has current-run
+OCR/spatial NOT_RUN / SAFETY_REJECTED. A flat construction failure has a distinct
+FLAT_GRAPH_FAILED outcome; empty OCR output has NO_VISUAL_ELEMENTS. Spatial enrichment
+failure preserves flat perception SUCCESS and reports spatial FAILED separately.
+If final privacy validation refuses publication after construction, current-run stage
+counts honestly show performed work but no graph or preview is published. No stale
+groups are shown. No screenshot persistence, image codec, file/cache write or upload
+was added; target screenshots and benchmark preview remain RAM-only. V1 is unchanged.
+
+Pure regression tests cover retry recovery/timeout/hard blockers/cumulative budget,
+generation invalidation, incomplete password/OTP precedence, process IDs, per-run
+clearing, stale OCR/spatial/duplicate/closed completions, preview ID acceptance,
+explicit statuses/degradation and bounded safe formatting. These do not establish
+physical recovery, Android timing, callback cleanup or accuracy on the reported menu.

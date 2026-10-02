@@ -17,9 +17,21 @@ data class CaptureSafetyDiagnostics(
     val secureWindowDetected: Boolean = false,
     val metadataComplete: Boolean = false,
     val legacyActionDecision: SafetyDecision? = null,
+    val metadataCaptureStatus: String = "NOT_CHECKED",
+    val metadataIncompleteReasons: List<String> = emptyList(),
+    val safetyMetadataRetryCount: Int = 0,
+    val safetyMetadataWaitMs: Long = 0,
+    val safetyMetadataRetryIntervalMs: Long = 125,
+    val safetyMetadataMaxWaitMs: Long = 1_000,
+    val safetyMetadataRecovered: Boolean = false,
+    val safetyMetadataFinalComplete: Boolean = false,
 ) {
     fun describe(): String = "Capture safety:\ncaptureSafetyDecision=$decision captureSafetyReason=${reason ?: "NONE"}" +
         "\ninspectedNodeCount=$inspectedNodeCount metadataComplete=$metadataComplete" +
+        "\nmetadataCaptureStatus=$metadataCaptureStatus metadataIncompleteReasons=$metadataIncompleteReasons" +
+        "\nsafetyMetadataRetryCount=$safetyMetadataRetryCount safetyMetadataWaitMs=$safetyMetadataWaitMs" +
+        "\nsafetyMetadataRetryIntervalMs=$safetyMetadataRetryIntervalMs safetyMetadataMaxWaitMs=$safetyMetadataMaxWaitMs" +
+        "\nsafetyMetadataRecovered=$safetyMetadataRecovered safetyMetadataFinalComplete=$safetyMetadataFinalComplete" +
         "\npasswordNodeCount=$passwordNodeCount editableNodeCount=$editableNodeCount focusedEditableCount=$focusedEditableCount" +
         "\nsensitiveNodeCount=$sensitiveNodeCount dataSensitiveNodeCount=$dataSensitiveNodeCount" +
         "\notpBoundaryDetected=$otpBoundaryDetected authenticationBoundaryDetected=$authenticationBoundaryDetected" +

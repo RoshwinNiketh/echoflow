@@ -45,18 +45,18 @@ internal object CaptureSafetyGate {
             metadataComplete = snapshot != null && !snapshot.incomplete && snapshot.nodes.isNotEmpty())
         val reason = when {
             secureWindowDetected -> CaptureRejection.SECURE_WINDOW
-            !diagnostic.metadataComplete -> CaptureRejection.PRIVACY_STATE_UNAVAILABLE
-            snapshot!!.sessionId != sessionId -> CaptureRejection.CAPTURE_SESSION_MISMATCH
-            snapshot.targetPackage != target || snapshot.foregroundPackage != target || snapshot.nodes.any { it.packageName != target } ->
+            snapshot != null && snapshot.sessionId != sessionId -> CaptureRejection.CAPTURE_SESSION_MISMATCH
+            snapshot != null && (snapshot.targetPackage != target || snapshot.foregroundPackage != target || snapshot.nodes.any { it.packageName != target }) ->
                 CaptureRejection.CAPTURE_OWNERSHIP_MISMATCH
-            nowEpochMs - snapshot.capturedAtEpochMs !in 0..1_500 -> CaptureRejection.CAPTURE_METADATA_STALE
+            snapshot != null && nowEpochMs - snapshot.capturedAtEpochMs !in 0..1_500 -> CaptureRejection.CAPTURE_METADATA_STALE
             diagnostic.passwordNodeCount > 0 -> CaptureRejection.PASSWORD_FIELD_PRESENT
             otp -> CaptureRejection.OTP_FIELD_PRESENT
             payment -> CaptureRejection.PAYMENT_BOUNDARY
             authentication -> CaptureRejection.AUTHENTICATION_BOUNDARY
+            !diagnostic.metadataComplete -> CaptureRejection.PRIVACY_STATE_UNAVAILABLE
             else -> null
         }
         return diagnostic.copy(decision = if (reason == null) CaptureSafetyDecision.ALLOW_LOCAL_PERCEPTION else CaptureSafetyDecision.BLOCK,
-            reason = reason)
+            reason = reason, safetyMetadataFinalComplete = diagnostic.metadataComplete)
     }
 }

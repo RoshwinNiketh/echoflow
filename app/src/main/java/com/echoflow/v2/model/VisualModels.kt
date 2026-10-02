@@ -68,7 +68,7 @@ data class VisualElement(val id: Int, val kind: VisualElementKind, val text: Str
 
 @Serializable
 data class PerceptionTimings(val captureMs: Long = 0, val preprocessMs: Long = 0,
-    val ocrMs: Long = 0, val graphMs: Long = 0, val totalMs: Long = 0)
+    val ocrMs: Long = 0, val graphMs: Long = 0, val totalMs: Long = 0, val spatialGraphMs: Long = 0)
 
 /** Separate V2 diagnostic schema, never a codec for V1 canonical snapshots. Memory only. */
 @Serializable
@@ -90,11 +90,20 @@ enum class PerceptionFailure {
     SCREENSHOT_INTERNAL_ERROR, SCREENSHOT_NO_ACCESS, SCREENSHOT_INTERVAL_TOO_SHORT,
     SCREENSHOT_INVALID_DISPLAY, SCREENSHOT_SECURE_WINDOW, SCREENSHOT_INVALID_WINDOW,
     SCREENSHOT_UNKNOWN_ERROR, BITMAP_CONVERSION_FAILED, BITMAP_GEOMETRY_MISMATCH, PREPROCESS_FAILED, OCR_FAILED,
-    EMPTY_RESULT, TIMEOUT, CANCELLED,
+    EMPTY_RESULT, FLAT_GRAPH_FAILED, TIMEOUT, CANCELLED,
 }
 
 sealed class VisualPerceptionResult {
-    data class Success(val graph: VisualUiGraph, val diagnostics: CaptureDiagnostics? = null) : VisualPerceptionResult()
+    abstract val run: PerceptionRunDiagnostics
+    data class Success(val graph: VisualUiGraph, val diagnostics: CaptureDiagnostics? = null,
+        val spatialGraph: SpatialUiGraph? = null, val spatialGraphFailure: SpatialGraphFailure? = null,
+        override val run: PerceptionRunDiagnostics = PerceptionRunDiagnostics()) : VisualPerceptionResult() {
+        fun withTimings(timings: PerceptionTimings): Success {
+            val updated = graph.copy(timings = timings)
+            return copy(graph = updated, spatialGraph = spatialGraph?.copy(visualGraph = updated))
+        }
+    }
     data class Failure(val reason: PerceptionFailure, val message: String,
-        val timings: PerceptionTimings? = null, val diagnostics: CaptureDiagnostics? = null) : VisualPerceptionResult()
+        val timings: PerceptionTimings? = null, val diagnostics: CaptureDiagnostics? = null,
+        override val run: PerceptionRunDiagnostics = PerceptionRunDiagnostics()) : VisualPerceptionResult()
 }

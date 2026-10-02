@@ -79,7 +79,10 @@ internal class ServiceCaptureGate(private val service: AccessibilityService,
                     val snapshot = result.snapshot
                     val now = System.currentTimeMillis()
                     val safety = CaptureSafetyGate.evaluate(snapshot, session.sessionId, targetPackage, now)
-                        .copy(legacyActionDecision = SafetyGate.evaluate(snapshot, session.sessionId, targetPackage, now))
+                        .copy(legacyActionDecision = SafetyGate.evaluate(snapshot, session.sessionId, targetPackage, now),
+                            metadataCaptureStatus = result.status.name,
+                            metadataIncompleteReasons = snapshot?.metrics?.incompleteReasons.orEmpty().map { it.name },
+                            safetyMetadataFinalComplete = snapshot != null && !snapshot.incomplete && snapshot.nodes.isNotEmpty())
                     diagnostic = diagnostic.copy(captureSafety = safety)
                     if (safety.decision != CaptureSafetyDecision.ALLOW_LOCAL_PERCEPTION)
                         return reject(PerceptionFailure.SAFETY_REJECTED, safety.reason ?: CaptureRejection.PRIVACY_STATE_UNAVAILABLE)

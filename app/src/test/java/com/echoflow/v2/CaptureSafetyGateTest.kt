@@ -41,6 +41,16 @@ class CaptureSafetyGateTest {
     }
 
     @Test fun ordinaryScreenWithoutEditorsAllowsLocalPerception() = allow(listOf(node()))
+    @Test fun incompleteSnapshotWithPasswordIsImmediatePasswordBlock() {
+        val result = CaptureSafetyGate.evaluate(snapshot(listOf(node("editor", editable = true, password = true)), incomplete = true),
+            "session", pkg, now)
+        assertFalse(result.metadataComplete); assertEquals(CaptureRejection.PASSWORD_FIELD_PRESENT, result.reason)
+    }
+    @Test fun incompleteSnapshotWithOtpIsImmediateOtpBlock() {
+        val result = CaptureSafetyGate.evaluate(snapshot(listOf(node("otp_input", editable = true)), incomplete = true),
+            "session", pkg, now)
+        assertFalse(result.metadataComplete); assertEquals(CaptureRejection.OTP_FIELD_PRESENT, result.reason)
+    }
     @Test fun ordinarySearchEditorAllowsLocalPerception() = allow(listOf(
         node("search", editable = true, hint = "Search for restaurant, cuisine or a dish")))
     @Test fun multipleOrdinaryEditorsAreNotCredentials() {
