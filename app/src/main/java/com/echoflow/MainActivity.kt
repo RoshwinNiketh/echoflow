@@ -34,6 +34,11 @@ class MainActivity : Activity() {
     private val aiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var aiJob: Job? = null
     private var intentGeneration = 0L
+    private var visualDialog: AlertDialog? = null
+    private val visualPreviewChanged: () -> Unit = {
+        if (Looper.myLooper() == Looper.getMainLooper()) visualDialog?.dismiss()
+        else handler.post { visualDialog?.dismiss() }
+    }
     private val refresh = object : Runnable {
         override fun run() { renderStatus(); handler.postDelayed(this, 500) }
     }
@@ -95,6 +100,37 @@ class MainActivity : Activity() {
         flows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; layout.addView(flows)
         button("Advanced — diagnostics") {
             transcript.text = runtime.diagnostics.describe(runtime.teaching.state) + "\n" + com.echoflow.ai.AiDiagnostics.last.describe()
+        }
+        label("EchoFlow V2 — Visual Perception").textSize = 20f
+        runtime.visualPerception.addPreviewListener(visualPreviewChanged)
+        label("Waits for visual stability, then runs on-device OCR. Return here to inspect it.")
+        button("V2 — Capture app screen") { captureVisualApp() }
+        button("V2 — Show last graph") {
+            visualDialog?.dismiss()
+            val preview = runtime.visualPerception.previewForDisplay()
+            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+            val image = ImageView(this).apply {
+                adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
+                isSaveEnabled = false; contentDescription = "Memory-only V2 capture preview"
+                setImageBitmap(preview)
+            }
+            if (preview != null) content.addView(image, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            val diagnostic = TextView(this).apply {
+                text = runtime.visualPerception.describe(); setPadding(24, 16, 24, 16)
+                isSaveEnabled = false
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+            content.addView(diagnostic)
+            visualDialog = AlertDialog.Builder(this).setTitle("V2 perception benchmark")
+                .setView(ScrollView(this).apply { addView(content); isSaveEnabled = false })
+                .setPositiveButton("Close", null).create().also { dialog ->
+                    dialog.setOnDismissListener {
+                        image.setImageDrawable(null); preview?.recycle()
+                        if (visualDialog === dialog) visualDialog = null
+                    }
+                    dialog.show()
+                }
         }
         setContentView(ScrollView(this).apply { addView(layout) }); renderFlows()
     }
@@ -233,10 +269,30 @@ class MainActivity : Activity() {
             } })
         }
     }
-    private fun chooseApp(selected: (String) -> Unit) {
+    private fun chooseApp(title: String = "Choose teaching app", selected: (String) -> Unit) {
         val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .filter { it.activityInfo.packageName != packageName }.distinctBy { it.activityInfo.packageName }.sortedBy { it.loadLabel(packageManager).toString() }
-        AlertDialog.Builder(this).setTitle("Choose teaching app").setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, i -> selected(apps[i].activityInfo.packageName) }.show()
+        AlertDialog.Builder(this).setTitle(title).setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, i -> selected(apps[i].activityInfo.packageName) }.show()
+    }
+    private fun captureVisualApp() {
+        if (runtime.visualPerception.port == null) { transcript.text = "Enable EchoFlow accessibility first"; return }
+        if (runtime.visualPerception.isProcessing()) { transcript.text = "Wait for the current V2 capture"; return }
+        if (runtime.replay.active || runtime.semantic.active || runtime.teaching.active ||
+            AccessibilityObservation.sessions.state() is com.echoflow.accessibility.AccessibilitySessionState.Active) {
+            transcript.text = "Cancel or stop the current V1 session first"; return
+        }
+        chooseApp("Choose app for one V2 OCR capture") { pkg ->
+            if (!runtime.visualPerception.captureOnce(pkg)) {
+                transcript.text = runtime.visualPerception.describe(); return@chooseApp
+            }
+            try {
+                val intent = packageManager.getLaunchIntentForPackage(pkg)
+                if (intent == null) { runtime.visualPerception.cancelLaunch(); transcript.text = runtime.visualPerception.describe() }
+                else { transcript.text = "Waiting for screen to settle… Return and tap V2 — Show last graph."; startActivity(intent) }
+            } catch (_: RuntimeException) {
+                runtime.visualPerception.cancelLaunch(); transcript.text = runtime.visualPerception.describe()
+            }
+        }
     }
     private fun launch(pkg: String) {
         try { packageManager.getLaunchIntentForPackage(pkg)?.let(::startActivity) ?: run { transcript.text = "Open the selected app manually" } }
@@ -257,5 +313,9 @@ class MainActivity : Activity() {
     }
     override fun onResume() { super.onResume(); if (::status.isInitialized) handler.post(refresh) }
     override fun onPause() { handler.removeCallbacks(refresh); intentGeneration++; aiJob?.cancel(); if (::voice.isInitialized) voice.stop(); super.onPause() }
-    override fun onDestroy() { aiScope.cancel(); if (::voice.isInitialized) voice.stop(); super.onDestroy() }
+    override fun onDestroy() {
+        visualDialog?.dismiss()
+        if (::runtime.isInitialized) runtime.visualPerception.removePreviewListener(visualPreviewChanged)
+        aiScope.cancel(); if (::voice.isInitialized) voice.stop(); super.onDestroy()
+    }
 }

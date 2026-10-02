@@ -1,0 +1,65 @@
+package com.echoflow.v2.model
+
+enum class CaptureMode {
+    WINDOW_API_34_PLUS, DISPLAY_API_30_33;
+    companion object {
+        fun forSdk(sdkInt: Int): CaptureMode? = when {
+            sdkInt >= 34 -> WINDOW_API_34_PLUS
+            sdkInt >= 30 -> DISPLAY_API_30_33
+            else -> null
+        }
+    }
+}
+enum class ForegroundOwnership { TARGET, ECHOFLOW, FOREIGN, UNKNOWN, NONE }
+
+enum class CaptureRejection {
+    NO_WINDOWS, NO_TARGET_PACKAGE_WINDOW, MULTIPLE_UNRESOLVED_TARGET_WINDOWS,
+    TARGET_WINDOW_DISAPPEARED, TARGET_NOT_FOREGROUND, INVALID_TARGET,
+    TARGET_WINDOW_CHANGED, TARGET_GEOMETRY_CHANGED, DISPLAY_OCCLUSION_CHANGED, INVALID_WINDOW_GEOMETRY,
+    DISPLAY_GEOMETRY_UNAVAILABLE, PLATFORM_METADATA_UNAVAILABLE,
+    PRIVACY_STATE_UNAVAILABLE, PRIVACY_SENSITIVE, V1_SESSION_ACTIVE,
+    BITMAP_GEOMETRY_MISMATCH, SECURE_WINDOW,
+}
+
+/** Safe, process-local benchmark metadata. No node text, window titles or platform handles.
+ * Deliberately excluded from the visual graph's compact JSON (window IDs are ephemeral).
+ */
+data class CaptureDiagnostics(
+    val requestedPackage: String,
+    val sdkInt: Int,
+    val captureMode: CaptureMode? = CaptureMode.forSdk(sdkInt),
+    val totalWindowCount: Int = 0,
+    val applicationWindowCount: Int = 0,
+    val matchingTargetWindowCount: Int = 0,
+    val chosenWindowId: Int? = null,
+    val chosenWindowType: Int? = null,
+    val chosenWindowActive: Boolean? = null,
+    val chosenWindowFocused: Boolean? = null,
+    val chosenWindowBounds: VisualRect? = null,
+    val displayBounds: VisualRect? = null,
+    val rejectionReason: CaptureRejection? = null,
+    val selectionReason: String? = null,
+    val readinessChecks: Int = 0,
+    val readinessWaitMs: Long = 0,
+    val capturedImageWidth: Int? = null,
+    val capturedImageHeight: Int? = null,
+    val geometry: CaptureGeometryDiagnostics? = null,
+    val maskedWindowCount: Int = 0,
+    val ocr: OcrDiagnostics = OcrDiagnostics(),
+    val stability: StabilityDiagnostics = StabilityDiagnostics(),
+    val startup: LaunchDiagnostics = LaunchDiagnostics(),
+    val foregroundOwnership: ForegroundOwnership = ForegroundOwnership.NONE,
+) {
+    fun describe(): String = "Capture mode: ${captureMode ?: "UNSUPPORTED_API"}" +
+        "\nrequestedPackage=$requestedPackage\nsdkInt=$sdkInt" +
+        "\ntotalWindowCount=$totalWindowCount\napplicationWindowCount=$applicationWindowCount" +
+        "\nmatchingTargetWindowCount=$matchingTargetWindowCount\nchosenWindowId=$chosenWindowId" +
+        "\nchosenWindowType=$chosenWindowType\nchosenWindowActive=$chosenWindowActive" +
+        "\nchosenWindowFocused=$chosenWindowFocused\nchosenWindowBounds=$chosenWindowBounds" +
+        "\ndisplayBounds=$displayBounds\nselectionReason=$selectionReason" +
+        "\nrejectionReason=${rejectionReason ?: "NONE"}\nreadinessChecks=$readinessChecks" +
+        "\nreadinessWaitMs=$readinessWaitMs\ncapturedImage=${capturedImageWidth ?: "?"}×${capturedImageHeight ?: "?"}" +
+        "\nmaskedWindowCount=$maskedWindowCount foregroundOwnership=$foregroundOwnership" +
+        "\n\n${geometry?.describe() ?: "Geometry: NOT_CAPTURED"}" +
+        "\n\n${startup.describe()}\n\n${stability.describe()}\n\n${ocr.describe()}"
+}

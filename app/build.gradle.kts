@@ -31,6 +31,8 @@ android {
 }
 
 dependencies {
+    // Bundled Latin OCR: no first-run model download or cloud recognition.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation(platform("com.google.firebase:firebase-bom:33.16.0"))
     implementation("com.google.firebase:firebase-ai")

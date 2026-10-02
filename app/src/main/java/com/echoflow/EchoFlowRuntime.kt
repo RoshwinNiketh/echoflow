@@ -21,6 +21,7 @@ import java.io.File
 
 /** Shared domain state. A new process restores flows/reports, never observation or automation. */
 class EchoFlowRuntime private constructor(context: Context) {
+    val visualPerception = com.echoflow.v2.runtime.VisualPerceptionRuntime()
     val diagnostics = ObservationDiagnostics()
     val repository = FlowRepository(File(context.filesDir, "flows-v3.json"))
     var actionPort: PlatformActionPort? = null

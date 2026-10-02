@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.echoflow.EchoFlowRuntime
+import com.echoflow.v2.perception.ServiceVisualPerception
 
 /** Sole owner of every platform root, overlay, gesture and accessibility action. */
 class EchoFlowAccessibilityService : AccessibilityService() {
@@ -22,6 +23,7 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     } }
     private var generation = 0L
     private var connected = false
+    private var visualPerception: ServiceVisualPerception? = null
     private val coalescer = CaptureCoalescer(sessions, CaptureScheduler { delay, task ->
         val r = Runnable { task() }; handler.postDelayed(r, delay)
         ScheduledCapture { handler.removeCallbacks(r) }
@@ -36,6 +38,11 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     })
     override fun onServiceConnected() {
         connected = true
+        visualPerception?.close()
+        visualPerception = ServiceVisualPerception(this, { connected }, {
+            runtime.replay.active || runtime.semantic.active || runtime.teaching.active ||
+                sessions.state() is AccessibilitySessionState.Active
+        }).also { runtime.visualPerception.port = it }
         runtime.actionPort = executor; runtime.teachingPort = overlay; runtime.wake = ::wake
         runtime.handoffPort = handoff
         sessions.addSessionListener(changed)
@@ -76,6 +83,11 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         schedule()
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (connected && event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED))
+            visualPerception?.onWindowChanged()
+        // Newly subscribed window-list events wake V2 only; preserve V1 event routing.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         val active = sessions.state() as? AccessibilitySessionState.Active ?: return
         if (event == null || !connected) return
         val observed = event.packageName?.take(256)?.toString()
@@ -97,6 +109,9 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         if (trigger != SnapshotTrigger.UNKNOWN) coalescer.onEvent(active, trigger, null)
     }
     private fun disconnect() {
+        runtime.visualPerception.clearPreview()
+        runtime.visualPerception.port = null
+        visualPerception?.close(); visualPerception = null
         connected = false; generation++; runtime.replay.cancel(); runtime.semantic.cancel(); runtime.teaching.stop(); overlay.removeOverlay()
         handoff.remove(); runtime.handoffPort = null
         runtime.actionPort = null; runtime.teachingPort = null; runtime.wake = null
