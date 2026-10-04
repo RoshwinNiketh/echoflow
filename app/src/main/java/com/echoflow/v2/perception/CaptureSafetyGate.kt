@@ -3,7 +3,7 @@ package com.echoflow.v2.perception
 import com.echoflow.accessibility.*
 import com.echoflow.v2.model.*
 
-/** Permission to perceive locally, never permission to act or transmit. Consumes one canonical
+/** Post-OCR content diagnostics; its result gates projection, never local screenshot permission. Consumes one canonical
  * snapshot; no second platform walk and no editable values become credential evidence.
  */
 internal object CaptureSafetyGate {
@@ -42,7 +42,9 @@ internal object CaptureSafetyGate {
             dataSensitiveNodeCount = nodes.count { it.accessibilityDataSensitive == true },
             otpBoundaryDetected = otp, authenticationBoundaryDetected = authentication,
             paymentBoundaryDetected = payment, secureWindowDetected = secureWindowDetected,
-            metadataComplete = snapshot != null && !snapshot.incomplete && snapshot.nodes.isNotEmpty())
+            metadataComplete = com.echoflow.v2.privacy.V2MetadataCompleteness.complete(snapshot),
+            metadataCaptureStatus = if (snapshot?.metrics?.truncated == true) "TRUNCATED" else "NOT_CHECKED",
+            metadataIncompleteReasons = snapshot?.metrics?.incompleteReasons.orEmpty().map { it.name })
         val reason = when {
             secureWindowDetected -> CaptureRejection.SECURE_WINDOW
             snapshot != null && snapshot.sessionId != sessionId -> CaptureRejection.CAPTURE_SESSION_MISMATCH
@@ -53,7 +55,6 @@ internal object CaptureSafetyGate {
             otp -> CaptureRejection.OTP_FIELD_PRESENT
             payment -> CaptureRejection.PAYMENT_BOUNDARY
             authentication -> CaptureRejection.AUTHENTICATION_BOUNDARY
-            !diagnostic.metadataComplete -> CaptureRejection.PRIVACY_STATE_UNAVAILABLE
             else -> null
         }
         return diagnostic.copy(decision = if (reason == null) CaptureSafetyDecision.ALLOW_LOCAL_PERCEPTION else CaptureSafetyDecision.BLOCK,

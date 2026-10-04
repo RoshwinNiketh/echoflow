@@ -39,6 +39,19 @@ class CaptureImageGeometryTest {
             assertNull(CaptureImageGeometry.forImage(width, height, permission))
         }
     }
+    @Test fun paddedSurfaceBufferCannotInferInsetsOrTransitionTransform() {
+        // Physical metadata: the buffer exceeds the display by 224 pixels on both axes.
+        // A later shell observation of surface insets is not capture-time app authority.
+        for (window in listOf(VisualRect(2, 33, 1244, 2768), display)) {
+            val permission = permission(window)
+            val classified = CaptureImageGeometry.classify(1496, 3024, permission)
+            assertEquals(ScreenshotCoordinateSpace.UNRESOLVED, classified.coordinateSpace)
+            assertEquals("CAPTURE_MATCHES_NEITHER_DISPLAY_NOR_WINDOW", classified.geometryReason)
+            assertEquals(0, classified.coordinateOffsetX)
+            assertEquals(0, classified.coordinateOffsetY)
+            assertNull(CaptureImageGeometry.forImage(1496, 3024, permission))
+        }
+    }
     @Test fun unscaledWindowLocalRectAddsOrigin() {
         val geometry = local().copy(processedWidth = 1000, processedHeight = 2000)
         assertEquals(VisualRect(150, 300, 350, 400), geometry.toOriginal(VisualRect(50, 100, 250, 200)))

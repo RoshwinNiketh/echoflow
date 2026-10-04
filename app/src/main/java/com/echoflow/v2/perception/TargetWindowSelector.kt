@@ -5,14 +5,15 @@ import com.echoflow.v2.model.*
 /** Current window metadata only. A root package is supplied only when its window ID matches. */
 internal data class TargetWindowMetadata(val id: Int, val type: Int, val packageName: String?,
     val active: Boolean, val focused: Boolean, val bounds: VisualRect, val layer: Int = 0,
-    val displayId: Int = 0, val pictureInPicture: Boolean = false)
+    val displayId: Int = 0, val pictureInPicture: Boolean = false, val verifiedSystemBar: Boolean = false)
 
 internal data class CapturePermission(val windowId: Int, val bounds: VisualRect,
     val displayBounds: VisualRect, val mode: CaptureMode, val maskedBounds: List<VisualRect> = emptyList())
 
 internal sealed class CaptureGateResult {
     abstract val diagnostics: CaptureDiagnostics
-    data class Allowed(val permission: CapturePermission, override val diagnostics: CaptureDiagnostics) : CaptureGateResult()
+    data class Allowed(val permission: CapturePermission, override val diagnostics: CaptureDiagnostics,
+        val clickables: List<CaptureClickableGeometry> = emptyList()) : CaptureGateResult()
     data class Rejected(val reason: PerceptionFailure, override val diagnostics: CaptureDiagnostics) : CaptureGateResult()
 }
 
@@ -24,7 +25,7 @@ internal object TargetWindowSelector {
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 
     fun select(requested: String, ownPackage: String, sdkInt: Int, windows: List<TargetWindowMetadata>,
-        displayBounds: VisualRect?, expected: CapturePermission? = null): CaptureGateResult {
+        displayBounds: VisualRect?, expected: CapturePermission? = null, rejectCovering: Boolean = false): CaptureGateResult {
         val onDisplay = windows.filter { it.displayId == 0 }
         val apps = onDisplay.filter { it.type == APPLICATION }
         val matching = apps.filter { it.packageName == requested && requested != ownPackage }
@@ -74,7 +75,25 @@ internal object TargetWindowSelector {
         // A higher application layer is a current platform ordering signal (e.g. a target dialog).
         candidates = candidates.filter { it.layer == candidates.maxOf { w -> w.layer } }
         candidates = candidates.filter { area(it) == candidates.maxOf(::area) }
-        val chosen = candidates.singleOrNull() ?: return reject(CaptureRejection.MULTIPLE_UNRESOLVED_TARGET_WINDOWS)
+        val underlying = candidates.singleOrNull() ?: return reject(CaptureRejection.MULTIPLE_UNRESOLVED_TARGET_WINDOWS)
+        // Post-action observation resolves a higher verified target application window.
+        // Exact pre-action validation resolves it too, then requires it to equal the planned binding.
+        // Active/focused foreground ownership was checked above; a foreign foreground never qualifies.
+        val topTargets = targets.filter { it.layer == targets.maxOf { w -> w.layer } }
+        val chosen = if ((rejectCovering || expected != null) && topTargets.any { it.layer > underlying.layer })
+            topTargets.singleOrNull() ?: return reject(CaptureRejection.MULTIPLE_UNRESOLVED_TARGET_WINDOWS)
+        else underlying
+        val covers = onDisplay.filter { it.id != underlying.id && !it.verifiedSystemBar && it.layer >= underlying.layer &&
+            intersects(it.bounds, underlying.bounds) }
+        val visibleStack = onDisplay.filter { !it.verifiedSystemBar && intersects(it.bounds, chosen.bounds) }
+        val topLayer = visibleStack.maxOfOrNull { it.layer }
+        diagnostic = diagnostic.copy(windowStack = WindowStackDiagnostics(
+            topWindowSameTargetApp = visibleStack.filter { it.layer == topLayer }.let { top ->
+                top.filterNot { it.verifiedSystemBar }.let { content -> content.isNotEmpty() && content.all { it.type == APPLICATION && it.packageName == requested } } },
+            coveringWindowCount = covers.size,
+            sameTargetCoveringCount = covers.count { it.type == APPLICATION && it.packageName == requested },
+            foreignCoveringCount = covers.count { it.packageName != null && it.packageName != requested },
+            unknownCoveringCount = covers.count { it.packageName == null || (it.type != APPLICATION && it.packageName == requested) }))
         if (visible.any { it.layer > chosen.layer && it.packageName != requested }) {
             diagnostic = diagnostic.copy(foregroundOwnership = ForegroundOwnership.FOREIGN)
             return reject(CaptureRejection.TARGET_NOT_FOREGROUND)
@@ -89,10 +108,14 @@ internal object TargetWindowSelector {
         if (expected != null && chosen.id != expected.windowId) return reject(CaptureRejection.TARGET_WINDOW_CHANGED)
         if (expected != null && (chosen.bounds != expected.bounds || displayBounds != expected.displayBounds))
             return reject(CaptureRejection.TARGET_GEOMETRY_CHANGED)
+        // Agent observation rejects foreign/unknown covering UI, including window-capture APIs.
+        if (rejectCovering && onDisplay.any { it.id != chosen.id && it.layer >= chosen.layer &&
+                !it.verifiedSystemBar && (it.type != APPLICATION || it.packageName != requested) && intersects(it.bounds, chosen.bounds) })
+            return reject(CaptureRejection.DISPLAY_OCCLUSION_CHANGED)
         val mode = CaptureMode.forSdk(sdkInt) ?: return CaptureGateResult.Rejected(PerceptionFailure.UNSUPPORTED_API, diagnostic)
         // Display capture must positively identify the foreground target: a guessed background
         // window cannot win against another app. System/IME/overlay windows themselves aren't targets.
-        // API 30–33 hides visible foreign pixels using window metadata, never root-node bounds.
+        // API 30Ã¢â‚¬â€œ33 hides visible foreign pixels using window metadata, never root-node bounds.
         val masks = if (mode == CaptureMode.DISPLAY_API_30_33) onDisplay.filter {
             it.id != chosen.id && it.layer >= chosen.layer && intersects(it.bounds, chosen.bounds)
         }.map { it.bounds }.distinct().sortedWith(compareBy({ it.top }, { it.left }, { it.bottom }, { it.right })) else emptyList()
@@ -104,6 +127,9 @@ internal object TargetWindowSelector {
 
 /** Poll readiness only; Android screenshot errors and privacy rejection are never retried. */
 internal object TargetReadinessWait {
+    /** Manual arming may cross Recents before observing any target; metadata only, bounded by launch deadline. */
+    fun initialMetadataWait(reason: PerceptionFailure, hasEverBound: Boolean): Boolean =
+        reason == PerceptionFailure.TARGET_NOT_READY && !hasEverBound
     const val INITIAL_DELAY_MS = 1000L
     const val MAX_WAIT_MS = 3000L
     const val POLL_INTERVAL_MS = 200L

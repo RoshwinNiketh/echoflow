@@ -24,31 +24,40 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** Owned exclusively by AccessibilityService. Main thread owns transport/generation; the sole
- * worker owns bitmap conversion, preprocessing, ML Kit and graph building. No UI actions.
+ * worker owns preprocessing, ML Kit and graph building. Manual display payloads are synchronously
+ * cropped/released on the service thread before handing the approved crop to that worker. No UI actions.
  */
 class ServiceVisualPerception(private val service: AccessibilityService,
-    private val connected: () -> Boolean, v1Active: () -> Boolean) : VisualPerceptionPort, AutoCloseable {
+    private val connected: () -> Boolean, v1Active: () -> Boolean,
+    private val isProtected: (String) -> Boolean = { false }) : VisualPerceptionPort, AutoCloseable {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "EchoFlow-V2-OCR") }
-    private val gate = ServiceCaptureGate(service, v1Active)
+    private val gate = ServiceCaptureGate(service, v1Active, isProtected)
     private var recognizer: TextRecognizer? = null // worker only
     private val spatialStage = SpatialGraphStage() // consumes the completed flat graph only, on the worker
     private var closed = false // main only
     private var active: Operation? = null // main only
     private var lastScreenshotRequestNs = 0L // main only; spacing also covers manual reentry
+    private var windowEventEpoch = 0L // service/main only, best-effort notification evidence
     private val pendingPreview = MemoryPreviewSlot<BenchmarkPreview>()
+
+    override fun inspectWindowsForDebug(targetPackage: String) {
+        if (com.echoflow.BuildConfig.DEBUG) handler.postDelayed({
+            if (!closed && connected() && active == null) gate.debugProbeCurrentTarget(targetPackage, allowNodeText = false)
+        }, 4_000)
+    }
+    fun foregroundPackage(): String? = gate.foregroundPackage()
+    fun debugInspectCurrentWindows() = gate.debugProbeCurrentTarget()
 
     override fun takePreview(): BenchmarkPreview? = pendingPreview.take()
 
-    private class Operation(val target: String, val token: Long, val callback: (VisualPerceptionResult) -> Unit) {
+    private class Operation(val target: String, val token: Long, val callback: (VisualPerceptionResult) -> Unit,
+        val expected: CaptureDiagnostics? = null, val phase: (Boolean) -> Unit = {}) {
         val invalidated = AtomicBoolean(false)
         val currentGeneration = java.util.concurrent.atomic.AtomicLong(0)
         val measured = AtomicReference(PerceptionTimings())
         val diagnostics = AtomicReference<CaptureDiagnostics?>(null)
         val stages = AtomicReference(PerceptionRunDiagnostics(token))
-        val safetyRetry = SafetyMetadataRetry() // main only; one budget across all privacy checks
-        var safetyRetryPending = false
-        var safetyResume: Runnable? = null
         val preview = MemoryPreviewSlot<BenchmarkPreview>()
         val candidate = MemoryPreviewSlot<CandidateFrame>()
         val launch = LaunchReadinessMachine(target, token) // main only
@@ -59,6 +68,8 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         var readinessWaitMs = 0L
         var delivered = false
         var pendingRequest: CaptureRequest? = null
+        var manualTransaction: ManualDisplayTransaction<ManualCrop>? = null
+        var manualState: ManualDisplayState? = null
         var sampleCaptureTotalMs = 0L
         var signatureTotalMs = 0L
         var capturedAtEpochMs = 0L
@@ -83,6 +94,28 @@ class ServiceVisualPerception(private val service: AccessibilityService,
     }
 
     override fun captureOnce(targetPackage: String, runId: Long, callback: (VisualPerceptionResult) -> Unit) {
+        startCapture(targetPackage, runId, callback)
+    }
+    override fun captureForAgent(targetPackage: String, runId: Long, expected: CaptureDiagnostics,
+        phase: (Boolean) -> Unit, callback: (VisualPerceptionResult) -> Unit) {
+        startCapture(targetPackage, runId, callback, expected, phase)
+    }
+    fun agentPostWindowSafety(previous: CaptureDiagnostics): com.echoflow.v2.agent.AgentWindowSafety {
+        val checked = gate.inspect(previous.requestedPackage, rejectCovering = true)
+        return com.echoflow.v2.agent.AgentWindowSafety.fromCapture(checked.diagnostics, previous.chosenWindowId,
+            checked is CaptureGateResult.Allowed)
+    }
+    fun agentWindowSafe(expected: CaptureDiagnostics): Boolean {
+        val id = expected.chosenWindowId ?: return false
+        val bounds = expected.chosenWindowBounds ?: return false
+        val display = expected.displayBounds ?: return false
+        val mode = expected.captureMode ?: return false
+        val permission = CapturePermission(id, bounds, display, mode)
+        val check = gate.inspect(expected.requestedPackage, permission)
+        return check is CaptureGateResult.Allowed && check.permission == permission
+    }
+    private fun startCapture(targetPackage: String, runId: Long, callback: (VisualPerceptionResult) -> Unit,
+        expected: CaptureDiagnostics? = null, phase: (Boolean) -> Unit = {}) {
         handler.post {
             fun rejected(reason: PerceptionFailure) = callback(failure(reason).copy(run = PerceptionRunDiagnostics(runId).terminal(reason)))
             if (closed || !connected()) { rejected(PerceptionFailure.SERVICE_NOT_CONNECTED); return@post }
@@ -91,9 +124,10 @@ class ServiceVisualPerception(private val service: AccessibilityService,
             if (targetPackage == service.packageName || targetPackage.length > 255 || !PACKAGE.matches(targetPackage)) {
                 rejected(PerceptionFailure.INVALID_TARGET); return@post
             }
-            val op = Operation(targetPackage, runId, callback)
+            val op = Operation(targetPackage, runId, callback, expected, phase)
             op.diagnostics.set(CaptureDiagnostics(targetPackage, Build.VERSION.SDK_INT))
             active = op
+            op.phase(false)
             op.poll = Runnable { reevaluate(op) }
             op.sample = Runnable { if (Build.VERSION.SDK_INT >= 30) captureSample(op) }
             op.launchDeadline = Runnable { launchDeadline(op) }
@@ -105,12 +139,15 @@ class ServiceVisualPerception(private val service: AccessibilityService,
     }
 
     /** Events wake package re-resolution; only the OCR phase locks an exact window binding. */
-    fun onWindowChanged() {
+    fun onWindowChanged(windowsChanged: Boolean = false) {
+        if (windowsChanged) windowEventEpoch++
         val op = active ?: return
         if (op.invalidated.get()) return
+        if (op.manualTransaction != null) return // callbacks perform exact before/after verification
+        if (!verifyManualState(op)) return
         if (op.watching) reevaluate(op)
         else {
-            val check = gate.inspect(op.target, op.permission)
+            val check = gate.inspect(op.target, op.permission, rejectCovering = true)
             updateDiagnostics(op, check.diagnostics)
             if (check !is CaptureGateResult.Allowed || check.permission != op.permission)
                 stop(op, if (check.diagnostics.foregroundOwnership in setOf(ForegroundOwnership.FOREIGN,
@@ -120,9 +157,9 @@ class ServiceVisualPerception(private val service: AccessibilityService,
 
     private fun reevaluate(op: Operation) {
         if (active !== op || op.invalidated.get() || !op.watching) return
+        if (op.manualTransaction != null) return
         val ready = resolveTarget(op, privacy = false)
         if (active !== op || op.invalidated.get()) return
-        if (op.safetyRetryPending) return // ownership still re-resolved above; no screenshot/extra privacy check
         if (elapsed(op.startedNs) >= op.launch.effectiveDeadlineMs) { launchDeadline(op); return }
         if (ready) scheduleSample(op, 0)
         schedulePoll(op)
@@ -134,30 +171,34 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         val wait = elapsed(op.startedNs)
         op.readinessChecks++
         op.launch.touch(wait)
-        val checked = if (privacy) gate.check(op.target) else gate.inspect(op.target)
+        val checked = if (privacy) gate.check(op.target, rejectCovering = true) else gate.inspect(op.target, rejectCovering = true)
         updateDiagnostics(op, checked.diagnostics)
-        if (privacy && retryMetadata(op, checked, resume ?: { if (Build.VERSION.SDK_INT >= 30) captureSample(op) })) return false
         if (checked is CaptureGateResult.Allowed) {
             val change = op.launch.bind(op.target, checked.permission, wait)
             if (change == BindingChange.REJECTED) return false
             if (change != BindingChange.UNCHANGED) {
                 op.currentGeneration.set(op.launch.generation)
-                op.nextSampleAtMs = 0
+                op.nextSampleAtMs = if (op.expected == null) 0 else wait + VisualStabilityWatcher.SAMPLE_INTERVAL_MS
                 op.candidate.clear()
                 op.stages.set(PerceptionRunDiagnostics(op.token))
                 op.measured.set(PerceptionTimings())
                 op.diagnostics.updateAndGet { it?.copy(capturedImageWidth = null, capturedImageHeight = null, geometry = null,
                     ocr = OcrDiagnostics(), captureSafety = if (privacy) it.captureSafety
-                        else op.safetyRetry.annotate(CaptureSafetyDiagnostics())) }
+                        else CaptureSafetyDiagnostics()) }
             }
             op.readinessWaitMs = op.launch.diagnostics().firstTargetWindowAtMs ?: wait
             updateCurrentState(op)
             return true
         }
         checked as CaptureGateResult.Rejected
+        if (op.expected != null) { stop(op, checked.reason); return false }
+        if (Build.VERSION.SDK_INT >= 34 && checked.diagnostics.rejectionReason == CaptureRejection.DISPLAY_OCCLUSION_CHANGED) {
+            stop(op, PerceptionFailure.CAPTURE_OCCLUDED); return false
+        }
         val owner = checked.diagnostics.foregroundOwnership
-        if (owner == ForegroundOwnership.FOREIGN ||
-            (owner == ForegroundOwnership.ECHOFLOW && op.launch.hasEverBound)) {
+        if (!TargetReadinessWait.initialMetadataWait(checked.reason, op.launch.hasEverBound) &&
+            (owner == ForegroundOwnership.FOREIGN ||
+                (owner == ForegroundOwnership.ECHOFLOW && op.launch.hasEverBound))) {
             stop(op, PerceptionFailure.TARGET_FOREGROUND_LOST); return false
         }
         if (checked.reason != PerceptionFailure.TARGET_NOT_READY) { stop(op, checked.reason); return false }
@@ -171,18 +212,18 @@ class ServiceVisualPerception(private val service: AccessibilityService,
 
     private fun schedulePoll(op: Operation) {
         handler.removeCallbacks(op.poll)
-        if (active === op && !op.invalidated.get() && op.watching && !op.safetyRetryPending) handler.postDelayed(op.poll,
+        if (active === op && !op.invalidated.get() && op.watching) handler.postDelayed(op.poll,
             minOf(LaunchReadinessMachine.WINDOW_POLL_INTERVAL_MS,
                 (op.launch.effectiveDeadlineMs - elapsed(op.startedNs)).coerceAtLeast(1)))
     }
     private fun scheduleSample(op: Operation, delay: Long) {
         handler.removeCallbacks(op.sample)
-        if (active === op && !op.invalidated.get() && op.watching && !op.safetyRetryPending) handler.postDelayed(op.sample, delay)
+        if (active === op && !op.invalidated.get() && op.watching) handler.postDelayed(op.sample, delay)
     }
 
     @RequiresApi(30)
     private fun captureSample(op: Operation) {
-        if (active !== op || !op.watching || op.invalidated.get() || op.pendingRequest != null || op.workerPending || op.safetyRetryPending) return
+        if (active !== op || !op.watching || op.invalidated.get() || op.pendingRequest != null || op.workerPending) return
         if (elapsed(op.startedNs) >= op.launch.effectiveDeadlineMs) { launchDeadline(op); return }
         val untilSample = op.nextSampleAtMs - elapsed(op.startedNs)
         if (untilSample > 0) { scheduleSample(op, untilSample); return }
@@ -197,13 +238,19 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         op.stages.updateAndGet { if (it.screenshot.status == PerceptionStageStatus.NOT_RUN)
             it.copy(screenshot = PerceptionStageDiagnostics(reason = "IN_PROGRESS")) else it }
         lastScreenshotRequestNs = request.startedNs
+        if (Build.VERSION.SDK_INT >= 34 && ManualDisplayPolicy.enabledFor(Build.VERSION.SDK_INT, op.expected != null)) {
+            captureManualDisplay(op, request); return
+        }
         try {
             val callback = object : AccessibilityService.TakeScreenshotCallback {
                 override fun onFailure(errorCode: Int) {
                     if (op.pendingRequest == request) op.pendingRequest = null
                     if (active !== op || op.invalidated.get()) return
+                    V2CaptureDiagnostics.screenshot(op.token, request.association.targetWindowGeneration,
+                        request.permission.windowId, "FAILED", errorCode)
                     val reason = screenshotFailure(errorCode)
                     val current = op.launch.currentRequest(request.association)
+                    if (op.expected != null && !current) { stop(op, reason); return }
                     if (!current || (!op.watching && reason !in setOf(PerceptionFailure.SCREENSHOT_SECURE_WINDOW,
                             PerceptionFailure.SCREENSHOT_NO_ACCESS, PerceptionFailure.SCREENSHOT_INVALID_WINDOW))) {
                         discard(op); if (op.watching) reevaluate(op); return
@@ -217,6 +264,7 @@ class ServiceVisualPerception(private val service: AccessibilityService,
                                 reason = CaptureRejection.SECURE_WINDOW, secureWindowDetected = true)) }
                         stop(op, reason); return
                     }
+                    if (op.expected != null) { stop(op, reason); return }
                     if (reason == PerceptionFailure.SCREENSHOT_INVALID_WINDOW &&
                         op.launch.invalidWindow(request.association, elapsed(op.startedNs))) {
                         op.currentGeneration.set(0); op.candidate.clear(); updateCurrentState(op)
@@ -231,8 +279,11 @@ class ServiceVisualPerception(private val service: AccessibilityService,
                     if (op.pendingRequest == request) op.pendingRequest = null
                     if (active !== op || op.invalidated.get() || closed) { screenshot.hardwareBuffer.close(); return }
                     if (!op.watching || !op.launch.currentRequest(request.association)) {
+                        if (op.expected != null && !safeRebound(op, request)) { screenshot.hardwareBuffer.close(); stop(op, PerceptionFailure.TARGET_CHANGED); return }
                         screenshot.hardwareBuffer.close(); discard(op); if (op.watching) reevaluate(op); return
                     }
+                    V2CaptureDiagnostics.screenshot(op.token, request.association.targetWindowGeneration,
+                        request.permission.windowId, "SUCCEEDED")
                     val duration = elapsed(request.startedNs)
                     op.sampleCaptureTotalMs += duration
                     op.measured.updateAndGet { it.copy(captureMs = duration) }
@@ -253,6 +304,11 @@ class ServiceVisualPerception(private val service: AccessibilityService,
                     }
                 }
             }
+            val finalGate = gate.check(op.target, request.permission, rejectCovering = true)
+            if (finalGate !is CaptureGateResult.Allowed || finalGate.permission != request.permission) {
+                updateDiagnostics(op, finalGate.diagnostics)
+                stop(op, (finalGate as? CaptureGateResult.Rejected)?.reason ?: PerceptionFailure.TARGET_CHANGED); return
+            }
             if (Build.VERSION.SDK_INT >= 34)
                 service.takeScreenshotOfWindow(request.permission.windowId, service.mainExecutor, callback)
             else service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, callback)
@@ -260,6 +316,50 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         catch (_: RuntimeException) { op.pendingRequest = null; stop(op, PerceptionFailure.SCREENSHOT_INTERNAL_ERROR) }
     }
 
+    @RequiresApi(34)
+    private fun captureManualDisplay(op: Operation, request: CaptureRequest) {
+        val port = ServiceManualDisplayPort(service, handler,
+            {
+                if (elapsed(op.startedNs) >= op.launch.effectiveDeadlineMs)
+                    throw ManualCaptureRefusal(PerceptionFailure.CAPTURE_TRANSACTION_EXPIRED)
+                readManualState(op, request.permission)
+            },
+            { active === op && !closed && connected() && !isProtected(op.target) && !op.invalidated.get() &&
+                op.launch.currentRequest(request.association) },
+            { width, height -> op.diagnostics.updateAndGet { it?.copy(
+                transport = "DISPLAY_CROP_API_34_PLUS", displayBufferWidth = width, displayBufferHeight = height) } })
+        val transaction = ManualDisplayTransaction(port) { crop, state, _, error ->
+            op.manualTransaction = null
+            if (op.pendingRequest == request) op.pendingRequest = null
+            if (active !== op || op.invalidated.get()) { crop?.close(); return@ManualDisplayTransaction }
+            if (error != null || crop == null) {
+                crop?.close(); stop(op, error ?: PerceptionFailure.BITMAP_CONVERSION_FAILED)
+                return@ManualDisplayTransaction
+            }
+            op.manualState = state
+            op.diagnostics.updateAndGet { it?.copy(transport = "DISPLAY_CROP_API_34_PLUS")
+                ?.withVerifiedMasks(ManualDisplayPolicy.maskContributors(state!!)) }
+            op.candidate.clear()
+            op.workerPending = true
+            val duration = elapsed(request.startedNs)
+            op.sampleCaptureTotalMs += duration
+            val capturedAt = System.currentTimeMillis()
+            try { worker.execute { processSampleBitmap(op, request, crop.bitmap, duration, capturedAt) } }
+            catch (_: RejectedExecutionException) {
+                crop.close(); op.workerPending = false; stop(op, PerceptionFailure.CANCELLED)
+            }
+        }
+        op.manualTransaction = transaction
+        transaction.start()
+    }
+
+    /** A successful sample superseded by an explicitly safe same-package rebind is not an error retry.
+     * Discard its pixels and continue the existing bounded stability observation with reset evidence. */
+    private fun safeRebound(op: Operation, request: CaptureRequest): Boolean {
+        if (!op.launch.supersededByRebind(request.association, request.permission)) return false
+        val check = gate.inspect(op.target, op.permission, rejectCovering = true)
+        return check is CaptureGateResult.Allowed && check.permission == op.permission
+    }
     private fun discard(op: Operation) { op.launch.discardCallback(); updateCurrentState(op) }
     private fun workerRequestCurrent(op: Operation, request: CaptureRequest): Boolean =
         !op.invalidated.get() && op.currentGeneration.get() == request.association.targetWindowGeneration
@@ -288,7 +388,13 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         if (!converted) {
             software?.recycle(); postConverted(op, request, error = PerceptionFailure.BITMAP_CONVERSION_FAILED); return
         }
-        val original = software!!
+        processSampleBitmap(op, request, software!!, captureMs, capturedAt)
+    }
+
+    @android.annotation.SuppressLint("UseKtx") // Preserve the existing platform pixel access.
+    private fun processSampleBitmap(op: Operation, request: CaptureRequest, original: Bitmap,
+        captureMs: Long, capturedAt: Long) {
+        if (!workerRequestCurrent(op, request)) { original.recycle(); postConverted(op, request); return }
         val healthStart = now()
         val health = sampleBitmap(original)
         val healthMs = elapsed(healthStart)
@@ -318,25 +424,41 @@ class ServiceVisualPerception(private val service: AccessibilityService,
             op.workerPending = false
             if (active !== op || op.invalidated.get()) { frame?.close(); release(op); return@post }
             if (!op.launch.currentRequest(request.association) || !op.watching) {
+                if (op.expected != null && !safeRebound(op, request)) { frame?.close(); stop(op, PerceptionFailure.TARGET_CHANGED); return@post }
                 frame?.close(); discard(op); reevaluate(op); return@post
             }
             // Events may be missed. A final metadata re-resolution rejects old-generation workers.
             if (!resolveTarget(op, privacy = false) || !op.launch.currentRequest(request.association)) {
-                frame?.close(); if (!op.invalidated.get()) { discard(op); reevaluate(op) }; return@post
+                frame?.close()
+                if (!op.invalidated.get()) {
+                    if (op.expected != null && !safeRebound(op, request)) stop(op, PerceptionFailure.TARGET_CHANGED) else { discard(op); reevaluate(op) }
+                }
+                return@post
             }
+            if (!verifyManualState(op)) { frame?.close(); return@post }
             if (geometry != null) op.diagnostics.updateAndGet { it?.copy(geometry = geometry,
                 capturedImageWidth = geometry.capturedWidth, capturedImageHeight = geometry.capturedHeight) }
             if (error != null) { frame?.close(); stop(op, error); return@post }
-            if (frame == null || signature == null) { frame?.close(); discard(op); reevaluate(op); return@post }
+            if (frame == null || signature == null) {
+                frame?.close()
+                if (op.expected != null) stop(op, PerceptionFailure.SCREENSHOT_INTERNAL_ERROR)
+                else { discard(op); reevaluate(op) }
+                return@post
+            }
             op.stages.updateAndGet { it.copy(screenshot = PerceptionStageDiagnostics(PerceptionStageStatus.SUCCESS, "NONE")) }
             val decision = op.launch.observe(request.association, signature, elapsed(op.startedNs))
-            if (decision == null) { frame.close(); updateCurrentState(op); scheduleSample(op, 0); return@post }
+            if (decision == null) {
+                frame.close(); updateCurrentState(op)
+                if (op.expected != null) stop(op, PerceptionFailure.TARGET_CHANGED) else scheduleSample(op, 0)
+                return@post
+            }
             op.signatureTotalMs += signatureMs
             op.candidate.replace(frame)
             op.diagnostics.updateAndGet { it?.copy(capturedImageWidth = frame.bitmap.width, capturedImageHeight = frame.bitmap.height) }
             updateCurrentState(op)
             when (decision) {
-                StabilityDecision.USE_STABLE, StabilityDecision.USE_LATEST_ON_TIMEOUT -> finishLaunch(op)
+                StabilityDecision.USE_STABLE -> finishLaunch(op)
+                StabilityDecision.USE_LATEST_ON_TIMEOUT -> if (op.expected != null) stop(op, PerceptionFailure.TARGET_WINDOW_TIMEOUT) else finishLaunch(op)
                 StabilityDecision.WAIT, StabilityDecision.PROVISIONAL -> {
                     val wait = elapsed(op.startedNs)
                     val delay = op.launch.nextSampleDelayMs(wait)
@@ -349,6 +471,29 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         }
     }
 
+    @RequiresApi(34)
+    private fun readManualState(op: Operation, permission: CapturePermission): ManualDisplayState {
+        val state = gate.manualDisplayState(op.target, permission, windowEventEpoch).copy(
+            diagnosticRunId = op.token, diagnosticTarget = op.target,
+            diagnosticGeneration = op.currentGeneration.get())
+        val contributors = ManualDisplayPolicy.maskContributors(state)
+        op.diagnostics.updateAndGet { old -> old?.copy(transport = "DISPLAY_CROP_API_34_PLUS")
+            ?.withVerifiedMasks(contributors)?.let { d ->
+                d.copy(maskSummary = CaptureMaskSummary.create(d, null, state.clickables))
+            } }
+        return state
+    }
+
+    private fun verifyManualState(op: Operation): Boolean {
+        val previous = op.manualState ?: return true
+        if (Build.VERSION.SDK_INT < 34) return false
+        return try {
+            ManualDisplayPolicy.verify(previous, readManualState(op, previous.permission))
+            true
+        } catch (e: ManualCaptureRefusal) { stop(op, e.reason); false }
+        catch (_: RuntimeException) { stop(op, PerceptionFailure.TARGET_CHANGED); false }
+    }
+
     private fun updateCurrentState(op: Operation) {
         op.diagnostics.updateAndGet { it?.copy(startup = op.launch.diagnostics(),
             readinessChecks = op.readinessChecks, readinessWaitMs = op.readinessWaitMs,
@@ -358,35 +503,35 @@ class ServiceVisualPerception(private val service: AccessibilityService,
 
     private fun launchDeadline(op: Operation) {
         if (active !== op || op.invalidated.get() || !op.watching) return
+        if (op.manualTransaction != null && elapsed(op.startedNs) >= op.launch.effectiveDeadlineMs) {
+            stop(op, PerceptionFailure.CAPTURE_TRANSACTION_EXPIRED); return
+        }
         val remaining = op.launch.effectiveDeadlineMs - elapsed(op.startedNs)
         if (remaining > 0) { handler.postDelayed(op.launchDeadline, remaining); return }
-        if (op.safetyRetryPending) {
-            op.diagnostics.updateAndGet { it?.copy(rejectionReason = CaptureRejection.PRIVACY_STATE_UNAVAILABLE,
-                captureSafety = it.captureSafety.copy(decision = CaptureSafetyDecision.BLOCK,
-                    reason = CaptureRejection.PRIVACY_STATE_UNAVAILABLE, safetyMetadataRecovered = false)) }
-            stop(op, PerceptionFailure.SAFETY_REJECTED); return
-        }
         resolveTarget(op, privacy = false) // never authorize a stale generation at the deadline
         if (op.invalidated.get()) return
         val candidate = op.candidate.read { it?.request?.association }
         val decision = op.launch.deadline(candidate, elapsed(op.startedNs))
         updateCurrentState(op)
-        if (decision == StabilityDecision.USE_LATEST_ON_TIMEOUT) finishLaunch(op)
+        if (decision == StabilityDecision.USE_LATEST_ON_TIMEOUT && op.expected != null) stop(op, PerceptionFailure.TARGET_WINDOW_TIMEOUT)
+        else if (decision == StabilityDecision.USE_LATEST_ON_TIMEOUT) finishLaunch(op)
         else if (decision == StabilityDecision.WAIT) handler.postDelayed(op.launchDeadline,
             (op.launch.effectiveDeadlineMs - elapsed(op.startedNs)).coerceAtLeast(1))
         else stop(op, op.launch.failure ?: PerceptionFailure.TARGET_WINDOW_TIMEOUT)
     }
 
     private fun finishLaunch(op: Operation) {
-        if (active !== op || op.invalidated.get() || !op.watching || op.safetyRetryPending) return
+        if (active !== op || op.invalidated.get() || !op.watching) return
         if (!resolveTarget(op, privacy = true, resume = { finishLaunch(op) })) { schedulePoll(op); return }
         val association = op.candidate.read { it?.request?.association }
         if (!op.launch.currentFrame(association)) {
+            if (op.expected != null) { stop(op, PerceptionFailure.TARGET_CHANGED); return }
             if (elapsed(op.startedNs) >= op.launch.effectiveDeadlineMs) launchDeadline(op)
             else { scheduleSample(op, 0); schedulePoll(op) }
             return
         }
         if (!op.launch.beginOcr(association!!, elapsed(op.startedNs))) return
+        op.phase(true)
         val frame = op.candidate.take() ?: run { stop(op, PerceptionFailure.TARGET_WINDOW_TIMEOUT); return }
         updateCurrentState(op)
         handler.removeCallbacks(op.poll); handler.removeCallbacks(op.sample); handler.removeCallbacks(op.launchDeadline)
@@ -569,11 +714,12 @@ class ServiceVisualPerception(private val service: AccessibilityService,
     }
 
     private fun publishComplete(op: Operation, result: VisualPerceptionResult) {
+        if (!op.invalidated.get() && active === op && !verifyManualState(op)) return
         if (!op.invalidated.get() && active === op &&
             (result is VisualPerceptionResult.Success || op.preview.read { it != null })) {
-            val check = gate.check(op.target, op.permission)
+            val check = if (result is VisualPerceptionResult.Success && op.permission != null)
+                gate.contentMetadata(op.target, op.permission!!) else gate.check(op.target, op.permission, rejectCovering = true)
             updateDiagnostics(op, check.diagnostics)
-            if (retryMetadata(op, check) { publishComplete(op, result) }) return
             if (closed || !connected() ||
                 check !is CaptureGateResult.Allowed || check.permission != op.permission) {
                 op.preview.close()
@@ -586,65 +732,31 @@ class ServiceVisualPerception(private val service: AccessibilityService,
                 }
                 complete(op, failure(reason, op.measured.get())); return
             }
+            // Optional content capture may be truncated; publication still needs fresh exact window ownership.
+            val fresh = gate.check(op.target, op.permission, rejectCovering = true)
+            if (fresh !is CaptureGateResult.Allowed || fresh.permission != op.permission) {
+                stop(op, (fresh as? CaptureGateResult.Rejected)?.reason ?: PerceptionFailure.TARGET_CHANGED); return
+            }
+            if (!verifyManualState(op)) return
+            val d = op.diagnostics.get()
+            if (d != null && result is VisualPerceptionResult.Success) {
+                val summary = CaptureMaskSummary.create(d, result.graph, (check as CaptureGateResult.Allowed).clickables)
+                op.diagnostics.set(d.copy(maskSummary = summary,
+                    contentSafetyFailure = com.echoflow.v2.privacy.CaptureContentPolicy.failure(d.captureSafety, result.graph)))
+                if (summary.refusalRequired) {
+                    stop(op, if (summary.clickableOverlap) PerceptionFailure.CAPTURE_MASKED_CLICKABLE
+                        else PerceptionFailure.CAPTURE_MASK_EVIDENCE_INVALID); return
+                }
+            }
             // Total includes final safety validation and software conversion overhead.
             complete(op, if (result is VisualPerceptionResult.Success) result.withTimings(
                 result.graph.timings.copy(totalMs = elapsed(op.startedNs))) else result)
         } else complete(op, result)
     }
 
-    /** Returns true while waiting or after terminal refusal. The continuation owns no platform
-     * handles. Every resume re-runs window selection and a fresh synchronous canonical capture.
-     */
-    private fun retryMetadata(op: Operation, check: CaptureGateResult, resume: () -> Unit): Boolean {
-        val safety = check.diagnostics.captureSafety
-        if (safety.decision == CaptureSafetyDecision.NOT_CHECKED) return false
-        val decision = op.safetyRetry.evaluate(safety, elapsed(op.startedNs))
-        op.diagnostics.updateAndGet { it?.copy(captureSafety = op.safetyRetry.annotate(safety)) }
-        if (decision == SafetyMetadataRetryDecision.READY) return false
-        if (decision == SafetyMetadataRetryDecision.BLOCK) {
-            // Affirmative blockers keep their original reason; late completeness is not permission.
-            if (safety.decision == CaptureSafetyDecision.ALLOW_LOCAL_PERCEPTION) op.diagnostics.updateAndGet {
-                it?.copy(rejectionReason = CaptureRejection.PRIVACY_STATE_UNAVAILABLE,
-                    captureSafety = it.captureSafety.copy(decision = CaptureSafetyDecision.BLOCK,
-                        reason = CaptureRejection.PRIVACY_STATE_UNAVAILABLE, safetyMetadataRecovered = false))
-            }
-            stop(op, PerceptionFailure.SAFETY_REJECTED)
-            return true
-        }
-        op.safetyRetryPending = true
-        handler.removeCallbacks(op.poll); handler.removeCallbacks(op.sample)
-        val runnable = Runnable {
-            op.safetyRetryPending = false
-            op.safetyResume = null
-            if (active === op && !op.invalidated.get()) {
-                if (closed || !connected()) stop(op, PerceptionFailure.SERVICE_NOT_CONNECTED)
-                else {
-                    // Retry metadata directly, independent of screenshot transport spacing.
-                    // Launch permits a fresh same-package binding; final publication remains locked.
-                    // Establish the current generation before recapturing its privacy metadata.
-                    if (op.watching && !resolveTarget(op, privacy = false)) {
-                        if (!op.invalidated.get()) stop(op, PerceptionFailure.TARGET_NOT_READY)
-                        return@Runnable
-                    }
-                    val fresh = gate.check(op.target, if (op.watching) null else op.permission)
-                    updateDiagnostics(op, fresh.diagnostics)
-                    if (!retryMetadata(op, fresh, resume)) {
-                        if (fresh is CaptureGateResult.Allowed) resume()
-                        else stop(op, if (fresh.diagnostics.foregroundOwnership in setOf(ForegroundOwnership.FOREIGN,
-                            ForegroundOwnership.ECHOFLOW)) PerceptionFailure.TARGET_FOREGROUND_LOST
-                            else (fresh as CaptureGateResult.Rejected).reason)
-                    }
-                }
-            }
-        }
-        op.safetyResume = runnable
-        handler.postDelayed(runnable, minOf(SafetyMetadataRetry.RETRY_INTERVAL_MS,
-            op.safetyRetry.remainingMs(elapsed(op.startedNs))).coerceAtLeast(1))
-        return true
-    }
-
     private fun invalidate(op: Operation, reason: PerceptionFailure) {
         op.invalidated.set(true)
+        op.manualTransaction?.cancel(reason); op.manualTransaction = null
         op.currentGeneration.set(0)
         op.candidate.close()
         op.launch.fail(reason, elapsed(op.startedNs))
@@ -658,9 +770,11 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         }
         handler.removeCallbacks(op.poll); handler.removeCallbacks(op.timeout)
         handler.removeCallbacks(op.sample); handler.removeCallbacks(op.launchDeadline)
-        op.safetyResume?.let(handler::removeCallbacks); op.safetyResume = null; op.safetyRetryPending = false
     }
     private fun stop(op: Operation, reason: PerceptionFailure) {
+        if (com.echoflow.BuildConfig.DEBUG) com.echoflow.v2.runtime.V2LifecycleDiagnostics.emit(com.echoflow.v2.runtime.V2LifecycleEvent(
+            "CAPTURE_STOP", "ServiceVisualPerception.stop", op.token, op.target, gate.foregroundPackage(),
+            op.currentGeneration.get(), false, false, reason.name, reason.name))
         invalidate(op, reason)
         if (!op.workerPending) release(op)
     }
@@ -689,7 +803,6 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         op.candidate.close(); op.launch.clear()
         handler.removeCallbacks(op.poll); handler.removeCallbacks(op.timeout)
         handler.removeCallbacks(op.sample); handler.removeCallbacks(op.launchDeadline)
-        op.safetyResume?.let(handler::removeCallbacks); op.safetyResume = null; op.safetyRetryPending = false
         if (active === op) active = null
         if (closed) disposeWorker()
     }
@@ -711,12 +824,21 @@ class ServiceVisualPerception(private val service: AccessibilityService,
     }
 
     private fun updateDiagnostics(op: Operation, value: CaptureDiagnostics) {
+        val evidence = op.diagnostics.get()
+        if (evidence?.transport == "DISPLAY_CROP_API_34_PLUS" && !evidence.hasConsistentMaskEvidence()) {
+            stop(op, PerceptionFailure.CAPTURE_MASK_EVIDENCE_INVALID)
+            return
+        }
         op.diagnostics.updateAndGet { previous -> value.copy(readinessChecks = op.readinessChecks,
             readinessWaitMs = op.readinessWaitMs, capturedImageWidth = previous?.capturedImageWidth,
             capturedImageHeight = previous?.capturedImageHeight, geometry = previous?.geometry, ocr = previous?.ocr ?: value.ocr,
             captureSafety = if (value.captureSafety.decision == CaptureSafetyDecision.NOT_CHECKED)
                 previous?.captureSafety ?: value.captureSafety else value.captureSafety,
-            stability = previous?.stability ?: value.stability, startup = previous?.startup ?: value.startup) }
+            stability = previous?.stability ?: value.stability, startup = previous?.startup ?: value.startup,
+            contentSafetyFailure = previous?.contentSafetyFailure,
+            transport = previous?.transport, displayBufferWidth = previous?.displayBufferWidth,
+            displayBufferHeight = previous?.displayBufferHeight, maskedRegions = previous?.maskedRegions.orEmpty())
+            .retainAppliedMasks(previous) }
     }
 
     private fun terminalStages(op: Operation, reason: PerceptionFailure): PerceptionRunDiagnostics {
@@ -724,7 +846,8 @@ class ServiceVisualPerception(private val service: AccessibilityService,
         if (reason == PerceptionFailure.OCR_FAILED) stages = stages.copy(ocr =
             PerceptionStageDiagnostics(PerceptionStageStatus.FAILED, "OCR_FAILED"))
         if (reason.name.startsWith("SCREENSHOT_") || reason == PerceptionFailure.BITMAP_CONVERSION_FAILED ||
-            reason == PerceptionFailure.BITMAP_GEOMETRY_MISMATCH) stages = stages.copy(screenshot =
+            reason == PerceptionFailure.BITMAP_GEOMETRY_MISMATCH || reason.name.startsWith("CAPTURE_") ||
+            reason.name.startsWith("DISPLAY_CAPTURE_") || reason == PerceptionFailure.TARGET_CROP_OUT_OF_DISPLAY) stages = stages.copy(screenshot =
             PerceptionStageDiagnostics(PerceptionStageStatus.FAILED, reason.name))
         return stages.terminal(reason)
     }
@@ -738,7 +861,7 @@ class ServiceVisualPerception(private val service: AccessibilityService,
             PerceptionFailure.TARGET_CHANGED -> "Window changed during capture; no graph retained"
             PerceptionFailure.TARGET_FOREGROUND_LOST -> "Requested package lost the foreground; no frame retained"
             PerceptionFailure.TARGET_WINDOW_TIMEOUT -> "Launch deadline reached without a safe frame from the current target-window generation"
-            PerceptionFailure.SAFETY_REJECTED -> "Local capture safety refused; see credential, boundary or metadata diagnostics"
+            PerceptionFailure.SAFETY_REJECTED -> "Local capture refused; see platform/window diagnostics"
             PerceptionFailure.V1_SESSION_ACTIVE -> "Stop the current V1 session before capturing"
             PerceptionFailure.SCREENSHOT_INTERVAL_TOO_SHORT -> "Android screenshot interval too short; retry manually later"
             PerceptionFailure.SCREENSHOT_SECURE_WINDOW -> "Android refused capture of a secure window"

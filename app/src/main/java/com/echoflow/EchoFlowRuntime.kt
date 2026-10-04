@@ -21,7 +21,9 @@ import java.io.File
 
 /** Shared domain state. A new process restores flows/reports, never observation or automation. */
 class EchoFlowRuntime private constructor(context: Context) {
-    val visualPerception = com.echoflow.v2.runtime.VisualPerceptionRuntime()
+    val protectedApps = com.echoflow.v2.privacy.ProtectedAppsRepository(
+        com.echoflow.v2.privacy.PreferenceProtectedAppsStore(context))
+    val visualPerception = com.echoflow.v2.runtime.VisualPerceptionRuntime(protectedApps::isProtected, context.packageName)
     val diagnostics = ObservationDiagnostics()
     val repository = FlowRepository(File(context.filesDir, "flows-v3.json"))
     var actionPort: PlatformActionPort? = null
@@ -68,6 +70,23 @@ class EchoFlowRuntime private constructor(context: Context) {
             teachingPort?.relay(token, gesture, completed) ?: completed(false)
         }
     }, SystemClock::elapsedRealtime, System::currentTimeMillis, diagnostics)
+    val v2Click = com.echoflow.v2.execution.V2ClickExecutor(
+        { visualPerception.lastResult() as? com.echoflow.v2.model.VisualPerceptionResult.Success },
+        visualPerception::plannerProjection,
+        { replay.active || semantic.active || teaching.active || visualPerception.isProcessing() ||
+            AccessibilityObservation.sessions.state() is com.echoflow.accessibility.AccessibilitySessionState.Active })
+    init { visualPerception.addPreviewListener { v2Click.invalidate() } }
+    val v2AgentPort = com.echoflow.v2.agent.V2AgentRuntimePort(this, com.echoflow.v2.planner.V2GeminiPlanner(context))
+    val v2Agent = com.echoflow.v2.agent.V2AgentController(v2AgentPort) { com.echoflow.v2.agent.V2AgentDiagnostics.event(it) }
+    init {
+        protectedApps.addListener(visualPerception::protectionChanged)
+        val privacyHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        visualPerception.privacyInvalidated = { reason ->
+            val cancel = Runnable { v2Agent.privacyStop(reason); v2AgentPort.cancelWork() }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) cancel.run()
+            else privacyHandler.post(cancel)
+        }
+    }
     companion object {
         private var instance: EchoFlowRuntime? = null
         @Synchronized fun get(context: Context) = instance ?: EchoFlowRuntime(context.applicationContext).also { instance = it }

@@ -26,7 +26,7 @@ data class CaptureSafetyDiagnostics(
     val safetyMetadataRecovered: Boolean = false,
     val safetyMetadataFinalComplete: Boolean = false,
 ) {
-    fun describe(): String = "Capture safety:\ncaptureSafetyDecision=$decision captureSafetyReason=${reason ?: "NONE"}" +
+    fun describe(): String = "Post-capture content safety:\ncaptureSafetyDecision=$decision captureSafetyReason=${reason ?: "NONE"}" +
         "\ninspectedNodeCount=$inspectedNodeCount metadataComplete=$metadataComplete" +
         "\nmetadataCaptureStatus=$metadataCaptureStatus metadataIncompleteReasons=$metadataIncompleteReasons" +
         "\nsafetyMetadataRetryCount=$safetyMetadataRetryCount safetyMetadataWaitMs=$safetyMetadataWaitMs" +

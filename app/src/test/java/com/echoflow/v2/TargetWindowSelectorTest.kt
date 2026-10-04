@@ -24,6 +24,82 @@ class TargetWindowSelectorTest {
     private fun allowed(result: CaptureGateResult) = (result as CaptureGateResult.Allowed).permission
     private fun rejection(result: CaptureGateResult) = (result as CaptureGateResult.Rejected).diagnostics.rejectionReason
 
+    @Test fun postActionAdoptsSamePackageDialogAndSheetButExactPreActionRejects() {
+        for (bounds in listOf(display, VisualRect(100, 300, 1100, 2000), VisualRect(0, 1200, 1200, 2400))) {
+            val old = app(active = false, focused = false)
+            val next = app(11, bounds = bounds, layer = 2)
+            val windows = listOf(old, next)
+            val result = TargetWindowSelector.select(target, own, 36, windows, display, rejectCovering = true)
+            assertEquals(11, allowed(result).windowId)
+            val previous = CapturePermission(10, display, display, CaptureMode.WINDOW_API_34_PLUS)
+            assertEquals(CaptureRejection.TARGET_WINDOW_CHANGED, rejection(select(windows, expected = previous)))
+        }
+    }
+    @Test fun postActionForeignCoveringNotificationAndOverlayRejectOnAllCaptureApis() {
+        for (sdk in listOf(30, 33, 34, 36)) for (type in listOf(2, 3, 4)) {
+            val windows = listOf(app(), other(20, type, VisualRect(100, 100, 1100, 400)))
+            val result = TargetWindowSelector.select(target, own, sdk, windows, display, rejectCovering = true)
+            assertEquals(CaptureRejection.DISPLAY_OCCLUSION_CHANGED, rejection(result))
+        }
+        val windows = listOf(app(active = false, focused = false), app(11, foreign, layer = 2))
+        assertTrue(TargetWindowSelector.select(target, own, 36, windows, display, rejectCovering = true) is CaptureGateResult.Rejected)
+    }
+    @Test fun successfulSamplesCanOnlyBeSupersededByExplicitSamePackageRebinding() {
+        val machine = LaunchReadinessMachine(target, 100)
+        val old = CapturePermission(10, display, display, CaptureMode.WINDOW_API_34_PLUS)
+        machine.bind(target, old, 0)
+        val sample = machine.requestCapture(10)!!
+        assertFalse(machine.supersededByRebind(sample, old))
+        machine.bind(target, old.copy(windowId = 11), 20)
+        assertTrue(machine.supersededByRebind(sample, old))
+        assertFalse(machine.supersededByRebind(sample.copy(runToken = 99), old))
+        machine.fail(PerceptionFailure.SCREENSHOT_SECURE_WINDOW, 30)
+        assertFalse(machine.supersededByRebind(sample, old))
+    }
+    @Test fun postActionPromotesVerifiedHigherModalDespiteUnderlyingActiveFocus() {
+        for (bounds in listOf(VisualRect(100, 300, 1100, 2000), VisualRect(0, 1200, 1200, 2400), display)) {
+            val windows = listOf(app(), app(11, active = false, focused = false, bounds = bounds, layer = 2))
+            val post = TargetWindowSelector.select(target, own, 36, windows, display, rejectCovering = true)
+            assertEquals(11, allowed(post).windowId)
+            assertEquals(1, post.diagnostics.windowStack.sameTargetCoveringCount)
+            assertTrue(post.diagnostics.windowStack.topWindowSameTargetApp)
+            assertEquals(10, allowed(select(windows)).windowId) // Ordinary unbound manual selection is unchanged.
+            val oldBinding = CapturePermission(10, display, display, CaptureMode.WINDOW_API_34_PLUS)
+            assertEquals(CaptureRejection.TARGET_WINDOW_CHANGED, rejection(select(windows, expected = oldBinding)))
+            val modalBinding = allowed(post)
+            assertEquals(modalBinding, allowed(select(windows, expected = modalBinding)))
+        }
+    }
+    @Test fun postActionNeverPromotesUnknownSystemOrForeignModal() {
+        for (cover in listOf(app(11, pkg = null, active = false, focused = false, layer = 2),
+            app(11, foreign, active = false, focused = false, layer = 2), other(11, 3, display))) {
+            val result = TargetWindowSelector.select(target, own, 36, listOf(app(), cover), display, rejectCovering = true)
+            assertTrue(result is CaptureGateResult.Rejected)
+            assertTrue(result.diagnostics.windowStack.foreignCoveringCount + result.diagnostics.windowStack.unknownCoveringCount > 0)
+        }
+        val systemClaimingTarget = TargetWindowMetadata(11, 3, target, false, false, display, 2)
+        assertEquals(CaptureRejection.DISPLAY_OCCLUSION_CHANGED, rejection(TargetWindowSelector.select(target, own,
+            36, listOf(app(), systemClaimingTarget), display, rejectCovering = true)))
+    }
+    @Test fun ambiguousSameTargetModalAndUnsupportedDisplayRemainRejected() {
+        val ambiguous = listOf(app(), app(11, active = false, focused = false, layer = 2),
+            app(12, active = false, focused = false, layer = 2))
+        assertEquals(CaptureRejection.MULTIPLE_UNRESOLVED_TARGET_WINDOWS, rejection(TargetWindowSelector.select(
+            target, own, 36, ambiguous, display, rejectCovering = true)))
+        assertTrue(TargetWindowSelector.select(target, own, 36, listOf(app().copy(displayId = 1)), display,
+            rejectCovering = true) is CaptureGateResult.Rejected)
+    }
+    @Test fun modalRebindResetsOldStabilityEvidenceAndRejectsOldFrame() {
+        val watcher = LaunchReadinessMachine(target, 88)
+        val old = CapturePermission(10, display, display, CaptureMode.WINDOW_API_34_PLUS)
+        watcher.bind(target, old, 0)
+        val sample = watcher.requestCapture(350)!!
+        watcher.bind(target, old.copy(windowId = 11, bounds = VisualRect(0, 1200, 1200, 2400)), 400)
+        assertFalse(watcher.currentRequest(sample)); assertFalse(watcher.currentFrame(sample))
+        assertEquals(BindingChange.UNCHANGED, watcher.bind(target, watcher.permission!!, 450))
+        assertEquals(2L, watcher.generation)
+        assertFalse(watcher.stability().stabilityReached)
+    }
     @Test fun acceptsTargetWithStatusAndNavigationWindows() {
         for (sdk in listOf(30, 33, 34, 36)) {
             val result = select(listOf(app(), other(20, 3, VisualRect(0, 0, 1200, 80)),

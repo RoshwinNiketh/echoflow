@@ -21,6 +21,44 @@ class PerceptionRunLifecycleTest {
     }
     private fun setup() = Port().let { it to VisualPerceptionRuntime().apply { port = it } }
 
+    @Test fun sameWindowContentChangeAndModalBothRebuildOnlyFreshCurrentGraph() {
+        for (nextWindow in listOf(7, 9)) {
+            val (port, runtime) = setup()
+            fun completed(index: Int, window: Int, label: String): VisualPerceptionResult.Success {
+                val flat = SpatialGraphFixtures.graph(listOf(SpatialGraphFixtures.element(12,
+                    VisualRect(20, 100, 220, 140), label))).copy(capturedAtEpochMs = System.currentTimeMillis())
+                return SpatialGraphStage().build(flat, port.ids[index]).copy(diagnostics = CaptureDiagnostics(
+                    "org.example.target", 35, chosenWindowId = window, foregroundOwnership = ForegroundOwnership.TARGET,
+                    captureSafety = CaptureSafetyDiagnostics(decision = CaptureSafetyDecision.ALLOW_LOCAL_PERCEPTION,
+                        metadataComplete = true, inspectedNodeCount = 2),
+                    startup = LaunchDiagnostics(startupState = StartupState.COMPLETED, targetWindowGeneration = 2,
+                        currentWindowId = window, finalFrameWindowId = window, finalFrameGeneration = 2)))
+            }
+            runtime.captureOnce("org.example.target"); port.callbacks[0](completed(0, 7, "Open options"))
+            val oldRun = runtime.currentRunId()
+            runtime.captureOnce("org.example.target")
+            assertNull(runtime.lastSpatialGraph())
+            assertEquals(com.echoflow.v2.planner.PlannerProjectionResult.Unavailable(
+                com.echoflow.v2.planner.PlannerProjectionFailure.NO_CURRENT_GRAPH), runtime.plannerProjection())
+            port.callbacks[1](completed(1, nextWindow, "Choose option"))
+            assertTrue(runtime.currentRunId() > oldRun)
+            val fresh = runtime.plannerProjection() as com.echoflow.v2.planner.PlannerProjectionResult.Ready
+            assertEquals(runtime.currentRunId(), fresh.view.runId)
+            assertEquals("Choose option", fresh.view.groups.single().elements.single().text)
+            port.callbacks[0](completed(0, 7, "Open options"))
+            assertEquals(fresh, runtime.plannerProjection())
+        }
+    }
+    @Test fun secureCaptureAndMissingRootLeaveNoReusableGraphAndExposeFailure() {
+        for (failure in listOf(PerceptionFailure.SCREENSHOT_SECURE_WINDOW, PerceptionFailure.TARGET_NOT_READY)) {
+            val (port, runtime) = setup()
+            runtime.captureOnce("org.example.target"); port.callbacks[0](port.success(0))
+            runtime.captureOnce("org.example.target"); port.callbacks[1](port.failure(1, failure))
+            assertNull(runtime.lastSpatialGraph()); assertTrue(runtime.describe().contains(failure.name))
+            assertEquals(com.echoflow.v2.planner.PlannerProjectionResult.Unavailable(
+                com.echoflow.v2.planner.PlannerProjectionFailure.NO_CURRENT_GRAPH, failure), runtime.plannerProjection())
+        }
+    }
     @Test fun everyNewRequestIncrementsProcessLocalId() {
         val (port, runtime) = setup()
         runtime.captureOnce("org.example.target"); port.callbacks[0](port.success(0))
@@ -128,7 +166,7 @@ class PerceptionRunLifecycleTest {
     @Test fun formatterAlwaysPrintsRunAndStageStatusesEvenBeforeCapture() {
         val text = VisualPerceptionRuntime().describe()
         assertTrue(text.contains("runId=0")); assertTrue(text.contains("spatialStageStatus=NOT_RUN"))
-        assertTrue(text.contains("Flat graph:\nstatus=NOT_RUN")); assertTrue(text.contains("Capture safety:"))
+        assertTrue(text.contains("Flat graph:\nstatus=NOT_RUN")); assertTrue(text.contains("Post-capture content safety:"))
         assertTrue(text.contains("safetyMetadataRetryCount=0"))
     }
     @Test fun formatterDisplaysSameIdForEveryStage() {

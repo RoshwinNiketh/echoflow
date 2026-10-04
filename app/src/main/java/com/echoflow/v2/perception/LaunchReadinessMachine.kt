@@ -72,6 +72,9 @@ internal class LaunchReadinessMachine(val requestedPackage: String, val runToken
         association.runToken == runToken && association.targetWindowGeneration == generation &&
         association.selectedWindowId == permission?.windowId && association.captureSequence == sequence &&
         association.captureSequence > consumedSequence
+    fun supersededByRebind(association: CaptureAssociation, previous: CapturePermission): Boolean =
+        watching && failure == null && association.runToken == runToken &&
+        association.targetWindowGeneration < generation && permission != null && permission != previous
     fun discardCallback() { startup = startup.copy(staleCaptureCallbackCount = startup.staleCaptureCallbackCount + 1) }
     fun observe(association: CaptureAssociation, signature: FrameSignature, elapsedMs: Long): StabilityDecision? {
         if (!watching || !currentRequest(association)) { discardCallback(); return null }
