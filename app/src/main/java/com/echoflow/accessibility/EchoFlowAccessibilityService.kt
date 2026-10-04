@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.echoflow.EchoFlowRuntime
+import com.echoflow.v2.perception.ServiceVisualPerception
 
 /** Sole owner of every platform root, overlay, gesture and accessibility action. */
 class EchoFlowAccessibilityService : AccessibilityService() {
@@ -22,6 +23,8 @@ class EchoFlowAccessibilityService : AccessibilityService() {
     } }
     private var generation = 0L
     private var connected = false
+    private var visualPerception: ServiceVisualPerception? = null
+    private var v2Click: ServiceV2ClickExecutor? = null
     private val coalescer = CaptureCoalescer(sessions, CaptureScheduler { delay, task ->
         val r = Runnable { task() }; handler.postDelayed(r, delay)
         ScheduledCapture { handler.removeCallbacks(r) }
@@ -35,10 +38,24 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         runtime.teaching.snapshot(result.snapshot?.takeUnless { it.incomplete }, owner.imeVisible, owner.foregroundChanged); overlay.arm()
     })
     override fun onServiceConnected() {
+        if (v2Click != null) runtime.v2Agent.serviceLost()
         connected = true
+        v2Click?.cancel()
+        v2Click = ServiceV2ClickExecutor(this, handler, runtime.v2Click, { connected }, {
+            runtime.replay.active || runtime.semantic.active || runtime.teaching.active ||
+                sessions.state() is AccessibilitySessionState.Active || runtime.visualPerception.isProcessing()
+        }, { overlay.removeOverlay(); handoff.remove() }).also { runtime.v2Click.port = runtime.v2AgentPort.observe(it) }
+        visualPerception?.close()
+        visualPerception = ServiceVisualPerception(this, { connected }, {
+            runtime.replay.active || runtime.semantic.active || runtime.teaching.active ||
+                sessions.state() is AccessibilitySessionState.Active
+        }, runtime.protectedApps::isProtected).also { runtime.visualPerception.port = it }
+        runtime.v2AgentPort.windowSafe = { visualPerception?.agentWindowSafe(it) == true }
+        runtime.v2AgentPort.postWindowSafety = { visualPerception?.agentPostWindowSafety(it) ?: com.echoflow.v2.agent.AgentWindowSafety(false, false) }
         runtime.actionPort = executor; runtime.teachingPort = overlay; runtime.wake = ::wake
         runtime.handoffPort = handoff
         sessions.addSessionListener(changed)
+        if (com.echoflow.BuildConfig.DEBUG) visualPerception?.debugInspectCurrentWindows()
     }
     private val changed: () -> Unit = {
         handler.post {
@@ -76,6 +93,14 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         schedule()
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (connected && event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED)) {
+            runtime.visualPerception.foregroundChanged(visualPerception?.foregroundPackage())
+            visualPerception?.onWindowChanged(event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+            runtime.v2Agent.checkEnvironment()
+        }
+        // Newly subscribed window-list events wake V2 only; preserve V1 event routing.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         val active = sessions.state() as? AccessibilitySessionState.Active ?: return
         if (event == null || !connected) return
         val observed = event.packageName?.take(256)?.toString()
@@ -97,6 +122,12 @@ class EchoFlowAccessibilityService : AccessibilityService() {
         if (trigger != SnapshotTrigger.UNKNOWN) coalescer.onEvent(active, trigger, null)
     }
     private fun disconnect() {
+        runtime.v2Agent.serviceLost(); runtime.v2AgentPort.windowSafe = null
+        runtime.v2AgentPort.postWindowSafety = null
+        runtime.v2Click.invalidate(); v2Click?.cancel(); v2Click = null; runtime.v2Click.port = null
+        runtime.visualPerception.clearPreview()
+        runtime.visualPerception.port = null
+        visualPerception?.close(); visualPerception = null
         connected = false; generation++; runtime.replay.cancel(); runtime.semantic.cancel(); runtime.teaching.stop(); overlay.removeOverlay()
         handoff.remove(); runtime.handoffPort = null
         runtime.actionPort = null; runtime.teachingPort = null; runtime.wake = null

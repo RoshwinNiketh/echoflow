@@ -39,14 +39,21 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             return value.subSequence(0, minOf(value.length, limits.maxTextLength)).toString()
         }
         val inputType = node.inputType
+        val platformPassword = node.isPassword
         val dataSensitive = if (Build.VERSION.SDK_INT >= 34) node.isAccessibilityDataSensitive else null
-        val sensitive = SnapshotPrivacy.isSensitive(node.isPassword, inputType) ||
+        val sensitive = SnapshotPrivacy.isSensitive(platformPassword, inputType) ||
             dataSensitive == true
         val bounds = Rect().also(node::getBoundsInScreen)
         val actions = node.actionList
+        val resourceId = metadata(node.viewIdResourceName)
+        // Retain flags only. Sensitive text/description/hint getters stay unread; identifiers are metadata.
+        val credentialEvidence = if (node.isEditable)
+            CredentialMetadataClassifier.fieldMetadata(platformPassword,
+                if (sensitive) null else node.hintText?.take(160)?.toString(), resourceId)
+        else CredentialEvidence(platformPassword)
         return NodeRead(UiNodeDescriptor(
             nodeId = "", packageName = packageName.orEmpty(), className = metadata(node.className),
-            viewIdResourceName = metadata(node.viewIdResourceName),
+            viewIdResourceName = resourceId,
             // Do not even read sensitive text/description values from the platform.
             text = if (sensitive) null else text(node.text),
             contentDescription = if (sensitive) null else text(node.contentDescription),
@@ -58,6 +65,7 @@ internal class AndroidSnapshotNode(private val node: AccessibilityNodeInfo) : Sn
             supportedActions = actions.take(limits.maxActionsPerNode).map { it.id },
             focused = node.isFocused,
             accessibilityDataSensitive = dataSensitive,
+            credentialEvidence = credentialEvidence,
         ), clipped, actions.size > limits.maxActionsPerNode, metadataClipped)
     }
 

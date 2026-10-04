@@ -33,7 +33,26 @@ class MainActivity : Activity() {
     private var draft: Flow? = null
     private val aiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var aiJob: Job? = null
+    private var plannerJob: Job? = null
+    private lateinit var plannerGoal: EditText
+    private lateinit var executeClick: Button
+    private lateinit var agentStatus: TextView
+    private var seenClickReport: com.echoflow.v2.execution.ClickReport? = null
     private var intentGeneration = 0L
+    private var visualDialog: AlertDialog? = null
+    private var projectionDialog: AlertDialog? = null
+    private val visualPreviewChanged: () -> Unit = {
+        val changed = {
+            visualDialog?.dismiss(); projectionDialog?.dismiss()
+            val refusal = runtime.visualPerception.lastResult() as? com.echoflow.v2.model.VisualPerceptionResult.Failure
+            if (refusal?.reason in setOf(com.echoflow.v2.model.PerceptionFailure.PROTECTED_APP,
+                    com.echoflow.v2.model.PerceptionFailure.FRESH_PERCEPTION_REQUIRED)) {
+                plannerJob?.cancel(); plannerJob = null
+                transcript.text = runtime.visualPerception.describe()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) changed() else handler.post { changed() }
+    }
     private val refresh = object : Runnable {
         override fun run() { renderStatus(); handler.postDelayed(this, 500) }
     }
@@ -57,6 +76,7 @@ class MainActivity : Activity() {
         }
         button("Run command") { route() }
         button("Teach this command") {
+            if (runtime.v2Agent.active) { transcript.text = "Stop the V2 agent first"; return@button }
             if (runtime.actionPort == null) { transcript.text = "Enable EchoFlow accessibility first"; return@button }
             if (runtime.replay.active || runtime.semantic.active || runtime.teaching.active) { transcript.text = "Cancel or stop the current session first"; return@button }
             teachingCommand = command.text.toString().trim()
@@ -78,6 +98,7 @@ class MainActivity : Activity() {
         button("Discard teaching") { runtime.teaching.stop(); draft = null; AccessibilityObservation.sessions.stop() }
         button("Cancel Run") { intentGeneration++; aiJob?.cancel(); runtime.replay.cancel(); runtime.semantic.cancel(); AccessibilityObservation.sessions.stop() }
         button("Try semantic transfer to another app") {
+            if (runtime.v2Agent.active) { transcript.text = "Stop the V2 agent first"; return@button }
             if (runtime.replay.active || runtime.semantic.active || runtime.teaching.active || runtime.actionPort == null) return@button
             val decision = IntentRouter.exact(command.text.toString(), runtime.repository.list()) as? IntentDecision.Match
             if (decision == null) { transcript.text = "Select a known command with supplied slot values first"; return@button }
@@ -96,9 +117,161 @@ class MainActivity : Activity() {
         button("Advanced — diagnostics") {
             transcript.text = runtime.diagnostics.describe(runtime.teaching.state) + "\n" + com.echoflow.ai.AiDiagnostics.last.describe()
         }
+        label("EchoFlow V2 — Visual Perception").textSize = 20f
+        runtime.visualPerception.addPreviewListener(visualPreviewChanged)
+        label("Waits for visual stability, then runs on-device OCR. Return here to inspect it.")
+        plannerGoal = EditText(this).apply {
+            hint = "Enter a V2 planning goal"; isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        layout.addView(plannerGoal)
+        if (BuildConfig.DEBUG) {
+            label("Agent: at most 3 planner calls and 3 CLICKs, with no retries. Return once to the unchanged target app; Stop agent cancels future work.")
+            button("V2 — Run bounded agent") {
+                if (plannerJob?.isActive == true || !runtime.v2AgentPort.readyToStart || runtime.v2Agent.active) {
+                    transcript.text = "Stop or finish the current V2 operation first"; return@button
+                }
+                val goal = plannerGoal.text.toString()
+                chooseApp("Choose target for fresh bounded-agent perception") { pkg ->
+                    runtime.v2Agent.start(goal, pkg)
+                    transcript.text = runtime.v2Agent.status.describe() +
+                        if (runtime.v2Agent.active) "\nReturn to the selected target through Recents within 8 seconds. Fresh perception runs before Gemini." else ""
+                }
+            }
+            button("V2 — Stop agent") { runtime.v2Agent.stop(); transcript.text = runtime.v2Agent.status.describe() }
+            agentStatus = label(runtime.v2Agent.status.describe()).apply { isSaveEnabled = false }
+        }
+        button("V2 — Plan current screen") { planCurrentScreen() }
+        label("CLICK execution is separate. After arming, return to the target app within 5 seconds; one check and one tap at most.")
+        executeClick = Button(this).apply {
+            text = "V2 — Execute proposed CLICK"; isEnabled = false
+            setOnClickListener {
+                if (runtime.v2Agent.active) return@setOnClickListener
+                runtime.v2Click.execute()
+                transcript.text = runtime.v2Click.report?.describe().orEmpty() +
+                    if (runtime.v2Click.busy) "\nReturn to the unchanged target screen within 5 seconds." else ""
+                isEnabled = false
+            }
+        }
+        layout.addView(executeClick)
+        button("V2 — Protected apps") { protectedAppsDialog() }
+        button("V2 — Capture app screen") { captureVisualApp() }
+        if (BuildConfig.DEBUG) button("V2 — Inspect windows (no screenshot)") {
+            if (runtime.v2Agent.active || runtime.visualPerception.isProcessing()) {
+                transcript.text = "Stop the agent and wait for capture first"
+            } else chooseApp("Choose app for DEBUG window inspection") { pkg ->
+                runtime.visualPerception.port?.inspectWindowsForDebug(pkg)
+                transcript.text = "Return through Recents within 4 seconds. DEBUG window/node metadata goes to EchoFlowV2Capture. No screenshot."
+            }
+        }
+        button("V2 — Test Gemini planner") { testV2Planner() }
+        button("V2 — Show planner projection") {
+            projectionDialog?.dismiss()
+            val content = TextView(this).apply {
+                text = runtime.visualPerception.plannerProjection().describe()
+                setPadding(24, 16, 24, 16); isSaveEnabled = false
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+            projectionDialog = AlertDialog.Builder(this).setTitle("V2 planner projection — LOCAL ONLY")
+                .setView(ScrollView(this).apply { addView(content); isSaveEnabled = false })
+                .setPositiveButton("Close", null).create().also { dialog ->
+                    dialog.setOnDismissListener { content.text = ""; if (projectionDialog === dialog) projectionDialog = null }
+                    dialog.show()
+                }
+        }
+        if (BuildConfig.DEBUG) button("V2 — Last capture mask summary (read only)") {
+            val summary = TextView(this).apply {
+                text = runtime.visualPerception.debugMaskSummary()
+                setPadding(24, 16, 24, 16); isSaveEnabled = false
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+            AlertDialog.Builder(this).setTitle("V2 capture masks — READ ONLY")
+                .setView(ScrollView(this).apply { addView(summary); isSaveEnabled = false })
+                .setPositiveButton("Close", null).create().also { dialog ->
+                    dialog.setOnDismissListener { summary.text = "" }
+                    dialog.show()
+                }
+        }
+        if (BuildConfig.DEBUG) button("V2 — Compare capture fingerprints (read only)") {
+            val summary = TextView(this).apply {
+                text = runtime.visualPerception.debugFingerprintComparison()
+                setPadding(24, 16, 24, 16); isSaveEnabled = false
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+            AlertDialog.Builder(this).setTitle("V2 fingerprints — RAM ONLY")
+                .setView(ScrollView(this).apply { addView(summary); isSaveEnabled = false })
+                .setPositiveButton("Score 7-slot protocol") { _, _ -> }
+                .setNegativeButton("Close", null).create().also { dialog ->
+                    dialog.setOnDismissListener { summary.text = "" }
+                    dialog.show()
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        summary.text = runtime.visualPerception.debugFingerprintComparison(calibrateProtocol = true)
+                    }
+                }
+        }
+        if (BuildConfig.DEBUG) button("V2 — Clear fingerprint history (RAM only)") {
+            val cleared = runtime.visualPerception.clearDebugFingerprintHistory()
+            android.widget.Toast.makeText(this, if (cleared) "Fingerprint history cleared; next capture is slot 1"
+                else "Wait for capture to finish", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        button("V2 — Show last graph") {
+            visualDialog?.dismiss()
+            val preview = runtime.visualPerception.previewForDisplay()
+            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+            val image = ImageView(this).apply {
+                adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
+                isSaveEnabled = false; contentDescription = "Memory-only V2 capture preview"
+                setImageBitmap(preview)
+            }
+            if (preview != null) content.addView(image, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            val diagnostic = TextView(this).apply {
+                text = runtime.visualPerception.describeForReview(); setPadding(24, 16, 24, 16)
+                isSaveEnabled = false
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+            content.addView(diagnostic)
+            visualDialog = AlertDialog.Builder(this).setTitle("V2 perception benchmark")
+                .setView(ScrollView(this).apply { addView(content); isSaveEnabled = false })
+                .setPositiveButton("Close", null).create().also { dialog ->
+                    dialog.setOnDismissListener {
+                        image.setImageDrawable(null); preview?.recycle()
+                        if (visualDialog === dialog) visualDialog = null
+                    }
+                    dialog.show()
+                }
+        }
         setContentView(ScrollView(this).apply { addView(layout) }); renderFlows()
     }
+    private fun testV2Planner() {
+        if (runtime.v2Agent.active) { transcript.text = "Stop the V2 agent first"; return }
+        if (plannerJob?.isActive == true) return
+        runtime.v2Click.invalidate()
+        transcript.text = "Testing V2 Gemini planner… NOT EXECUTED"
+        plannerJob = aiScope.launch {
+            val provider: com.echoflow.v2.planner.V2Planner = com.echoflow.v2.planner.V2GeminiPlanner(this@MainActivity)
+            val result = withContext(Dispatchers.IO) { provider.testV2Planner() }
+            transcript.text = result.describe()
+        }
+    }
+    private fun planCurrentScreen() {
+        if (runtime.v2Agent.active) { transcript.text = "Stop the V2 agent first"; return }
+        if (plannerJob?.isActive == true) return
+        runtime.v2Click.invalidate()
+        val goal = plannerGoal.text.toString()
+        val planner = com.echoflow.v2.planner.CurrentScreenPlanner(
+            com.echoflow.v2.planner.V2GeminiPlanner(this), runtime.visualPerception::plannerProjection)
+        transcript.text = "Planning current V2 screen… NOT EXECUTED"
+        plannerJob = aiScope.launch {
+            val result = withContext(Dispatchers.IO) { planner.plan(goal) }
+            val validated = planner.revalidate(result)
+            runtime.v2Click.offer(validated)
+            transcript.text = validated.describe()
+            executeClick.isEnabled = runtime.v2Click.canExecute()
+        }
+    }
     private fun route() {
+        if (runtime.v2Agent.active) { transcript.text = "Stop the V2 agent first"; return }
         if (runtime.replay.active || runtime.semantic.active || runtime.teaching.active) { transcript.text = "Cancel or stop the current session first"; return }
         intentGeneration++; aiJob?.cancel()
         when (val decision = IntentRouter.exact(command.text.toString(), runtime.repository.list())) {
@@ -233,10 +406,44 @@ class MainActivity : Activity() {
             } })
         }
     }
-    private fun chooseApp(selected: (String) -> Unit) {
+    private fun protectedAppsDialog() {
+        val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .filter { it.activityInfo.packageName != packageName }.distinctBy { it.activityInfo.packageName }
+        val labels = apps.associate { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+        val packages = (labels.keys + runtime.protectedApps.getProtectedPackages()).sortedBy { labels[it] ?: it }
+        if (packages.isEmpty()) { transcript.text = "No launcher apps visible to Android"; return }
+        AlertDialog.Builder(this).setTitle("V2 protected apps — never visually captured")
+            .setMultiChoiceItems(packages.map { "${labels[it] ?: it}\n$it" }.toTypedArray(),
+                packages.map { runtime.protectedApps.isProtected(it) }.toBooleanArray()) { dialog, index, protect ->
+                try {
+                    runtime.protectedApps.setProtected(packages[index], protect)
+                    transcript.text = runtime.visualPerception.describe()
+                } catch (_: IllegalStateException) {
+                    (dialog as AlertDialog).listView.setItemChecked(index, runtime.protectedApps.isProtected(packages[index]))
+                    transcript.text = "Protected-app preference was not saved; selection reverted"
+                }
+            }.setPositiveButton("Done", null).show()
+    }
+    private fun chooseApp(title: String = "Choose teaching app", selected: (String) -> Unit) {
         val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .filter { it.activityInfo.packageName != packageName }.distinctBy { it.activityInfo.packageName }.sortedBy { it.loadLabel(packageManager).toString() }
-        AlertDialog.Builder(this).setTitle("Choose teaching app").setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, i -> selected(apps[i].activityInfo.packageName) }.show()
+        AlertDialog.Builder(this).setTitle(title).setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, i -> selected(apps[i].activityInfo.packageName) }.show()
+    }
+    private fun captureVisualApp() {
+        if (runtime.v2Agent.active) { transcript.text = "Stop the V2 agent first"; return }
+        if (runtime.visualPerception.port == null) { transcript.text = "Enable EchoFlow accessibility first"; return }
+        if (runtime.visualPerception.isProcessing()) { transcript.text = "Wait for the current V2 capture"; return }
+        if (runtime.replay.active || runtime.semantic.active || runtime.teaching.active ||
+            AccessibilityObservation.sessions.state() is com.echoflow.accessibility.AccessibilitySessionState.Active) {
+            transcript.text = "Cancel or stop the current V1 session first"; return
+        }
+        chooseApp("Choose app for one V2 OCR capture") { pkg ->
+            if (!runtime.visualPerception.captureOnce(pkg)) {
+                transcript.text = runtime.visualPerception.describe(); return@chooseApp
+            }
+            transcript.text = "V2 capture armed. Return to the unchanged target through Recents within 8 seconds. " +
+                "Wait for capture, then return and tap V2 — Show last graph."
+        }
     }
     private fun launch(pkg: String) {
         try { packageManager.getLaunchIntentForPackage(pkg)?.let(::startActivity) ?: run { transcript.text = "Open the selected app manually" } }
@@ -247,6 +454,11 @@ class MainActivity : Activity() {
         return com.echoflow.reporting.RunReport.describe(log)
     }
     private fun renderStatus() {
+        if (::executeClick.isInitialized) executeClick.isEnabled = !runtime.v2Agent.active && runtime.v2Click.canExecute()
+        if (::agentStatus.isInitialized) agentStatus.text = runtime.v2Agent.status.describe()
+        runtime.v2Click.report?.let { report ->
+            if (report != seenClickReport) { seenClickReport = report; transcript.text = report.describe() }
+        }
         status.text = "Accessibility: ${runtime.actionPort != null}\nTarget: ${targetPackage ?: "none"}\nTeaching: ${runtime.teaching.state} (${runtime.teaching.count} actions) ${runtime.teaching.message}\nRun: ${runtime.replay.state} ${runtime.replay.message}\nSemantic: ${if (runtime.semantic.active) "ACTIVE" else "IDLE"} ${runtime.semantic.message}\n${runtime.semantic.transfer.describe()}\n${com.echoflow.ai.AiDiagnostics.last.describe()}\n${lastRun()}\n${runtime.persistenceError ?: ""}"
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -256,6 +468,12 @@ class MainActivity : Activity() {
         }
     }
     override fun onResume() { super.onResume(); if (::status.isInitialized) handler.post(refresh) }
-    override fun onPause() { handler.removeCallbacks(refresh); intentGeneration++; aiJob?.cancel(); if (::voice.isInitialized) voice.stop(); super.onPause() }
-    override fun onDestroy() { aiScope.cancel(); if (::voice.isInitialized) voice.stop(); super.onDestroy() }
+    override fun onPause() { handler.removeCallbacks(refresh); intentGeneration++; aiJob?.cancel(); plannerJob?.cancel(); if (::voice.isInitialized) voice.stop(); super.onPause() }
+    override fun onDestroy() {
+        if (::runtime.isInitialized && !runtime.v2Agent.active) runtime.v2Click.invalidate()
+        visualDialog?.dismiss()
+        projectionDialog?.dismiss()
+        if (::runtime.isInitialized) runtime.visualPerception.removePreviewListener(visualPreviewChanged)
+        aiScope.cancel(); if (::voice.isInitialized) voice.stop(); super.onDestroy()
+    }
 }

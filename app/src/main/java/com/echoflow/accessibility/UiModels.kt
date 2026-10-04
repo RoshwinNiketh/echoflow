@@ -33,6 +33,8 @@ data class UiNodeDescriptor(
     val focused: Boolean = false,
     // Canonical capture metadata only; never part of a durable descriptor codec.
     @kotlinx.serialization.Transient val accessibilityDataSensitive: Boolean? = null,
+    // Preserve V1's conservative password/redaction flag, while distinguishing actual credentials for local capture.
+    @kotlinx.serialization.Transient val credentialEvidence: CredentialEvidence? = null,
 )
 
 /** Stable anchors are candidates until tested; no hashing algorithm is implemented. */
